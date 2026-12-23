@@ -78,7 +78,7 @@ export function Markdown({ text, accent }: { text: string; accent?: string }) {
           return (
             <h3
               key={i}
-              className="font-title mt-2 flex items-center gap-2 text-[15px] tracking-[0.15em] first:mt-0"
+              className="font-title mt-2 flex items-center gap-2 text-[16px] tracking-[0.15em] first:mt-0"
             >
               <span
                 aria-hidden
@@ -93,7 +93,7 @@ export function Markdown({ text, accent }: { text: string; accent?: string }) {
           return (
             <ul key={i} className="flex flex-col gap-2">
               {b.items!.map((it, j) => (
-                <li key={j} className="flex gap-2.5 text-[13.5px] leading-loose text-muted">
+                <li key={j} className="flex gap-2.5 text-[15.5px] leading-loose text-muted">
                   <span
                     aria-hidden
                     className="mt-[0.6rem] h-1 w-1 shrink-0 rounded-full"
@@ -106,7 +106,7 @@ export function Markdown({ text, accent }: { text: string; accent?: string }) {
           )
         }
         return (
-          <p key={i} className="text-[13.5px] leading-loose text-muted">
+          <p key={i} className="text-[15.5px] leading-loose text-muted">
             {inline(b.text!)}
           </p>
         )

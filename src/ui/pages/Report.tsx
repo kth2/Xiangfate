@@ -1,11 +1,12 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 import { TYPE_SPECS } from '@/core/registry'
 import { CrisisInterrupt, AnalysisSession, createProvider } from '@/ai/session'
 import { friendlyError } from '@/ai/provider'
-import { appendFollowUp, getRecord, saveRecord, type HistoryRecord } from '@/db/idb'
+import { appendFollowUp, getRecord, saveRecordIfAbsent, updateRecord } from '@/db/idb'
+import { buildDigest, buildShareText } from '@/core/digest'
 import { useAnalysis } from '@/store/analysis.store'
-import { useSettings } from '@/store/settings.store'
+import { useIsConfigured, useSettings } from '@/store/settings.store'
 import { BANNER, CARE_CARD, FULL_DISCLAIMER, SHORT_DISCLAIMER } from '@/copy/disclaimer.zh-CN'
 import { PRESET_HINT, presetsFor } from '@/copy/questions.zh-CN'
 import type { AnalysisEnvelope, ShouxiangDerived } from '@/core/types'
@@ -13,9 +14,15 @@ import { Markdown } from '../components/Markdown'
 import { ScoreCardView } from '../components/ScoreCard'
 import { FeatureList } from '../components/FeatureList'
 import { VerdictList } from '../components/VerdictList'
+import { DigestCard } from '../components/DigestCard'
+import { ConfigurationList } from '../components/ConfigurationList'
 import { PalmChart } from '../components/PalmChart'
 
-type Stage = 'idle' | 'streaming' | 'regenerating' | 'done' | 'error'
+/**
+ * local = 本地结果已经有了，AI 解读还没生成。
+ * 这是一个**完整可看**的状态，不是错误 —— 没配 Key 的人就停在这里。
+ */
+type Stage = 'loading' | 'missing' | 'local' | 'streaming' | 'regenerating' | 'done' | 'error'
 
 /**
  * 界面层的兜底停顿上限。比 provider 层的 45s 略长 ——
@@ -35,15 +42,15 @@ export function Report() {
    */
   const palmOverlays = useAnalysis((s) => s.palmOverlays)
   const reset = useAnalysis((s) => s.reset)
+  const configured = useIsConfigured()
 
   const { provider: providerId, configs } = useSettings()
   const cfg = configs[providerId]
 
-  const [envelope, setEnvelope] = useState<AnalysisEnvelope | null>(envelopeFromStore)
+  const [envelope, setEnvelope] = useState<AnalysisEnvelope | null>(null)
   const [report, setReport] = useState('')
-  const [stage, setStage] = useState<Stage>('idle')
+  const [stage, setStage] = useState<Stage>('loading')
   const [error, setError] = useState<string | null>(null)
-  const [regenReasons, setRegenReasons] = useState<string[]>([])
   const [followUps, setFollowUps] = useState<{ question: string; answer: string }[]>([])
   const [question, setQuestion] = useState('')
   const [asking, setAsking] = useState(false)
@@ -53,11 +60,16 @@ export function Report() {
   // 而追问失败时 stage 一直是 'done' —— 于是错误被设进 state 却永远显示不出来，
   // 用户看到的就是「点了没反应」。
   const [askError, setAskError] = useState<string | null>(null)
-  const [recordId, setRecordId] = useState<string | null>(id ?? null)
+  const [tab, setTab] = useState<'read' | 'basis'>('read')
+  const [label, setLabel] = useState('')
+  const [toast, setToast] = useState<string | null>(null)
 
   const sessionRef = useRef<AnalysisSession | null>(null)
   const abortRef = useRef<AbortController | null>(null)
   const startedRef = useRef(false)
+  const tabsRef = useRef<HTMLDivElement>(null)
+  /** 自动生成只试一次；失败后由用户点重试，免得来回烧额度 */
+  const autoTriedRef = useRef(false)
 
   /* ---- 兜底看门狗 ----
    * provider 层已经有连接超时和流停顿超时了，这一层是**不依赖下面那层**的保险：
@@ -79,21 +91,56 @@ export function Report() {
     ? presetsFor(envelope.analysisType).filter((p) => !asked.has(p.text))
     : []
 
-  /* ---- 历史记录：从 IndexedDB 读 ---- */
+  /*
+   * 载入。新分析先落库再说 —— 原来要等 AI 写完才存，
+   * 于是没配 Key、断网、中途退出的人，照片白拍，什么都没留下。
+   * 落库后地址换成 /report/:id，刷新也还在。
+   */
   useEffect(() => {
-    if (!id) return
     let alive = true
-    void getRecord(id).then((rec) => {
-      if (!alive || !rec) return
+    void (async () => {
+      if (!id) {
+        if (!envelopeFromStore) {
+          setStage('missing')
+          return
+        }
+        try {
+          await saveRecordIfAbsent({
+            id: envelopeFromStore.analysisId,
+            type: envelopeFromStore.analysisType,
+            createdAt: Date.now(),
+            envelope: envelopeFromStore,
+            report: '',
+            followUps: [],
+          })
+          if (alive) void navigate(`/report/${envelopeFromStore.analysisId}`, { replace: true })
+        } catch {
+          // 无痕模式等存不进去的情况：照样能看，只是留不下来
+          if (!alive) return
+          setEnvelope(envelopeFromStore)
+          setStage('local')
+        }
+        return
+      }
+      const rec = await getRecord(id).catch(() => undefined)
+      if (!alive) return
+      if (!rec) {
+        setStage('missing')
+        return
+      }
       setEnvelope(rec.envelope)
       setReport(rec.report)
+      setLabel(rec.label ?? '')
       setFollowUps(rec.followUps.map((f) => ({ question: f.question, answer: f.answer })))
-      setStage('done')
-    })
+      setStage(rec.report ? 'done' : 'local')
+    })()
     return () => {
       alive = false
     }
-  }, [id])
+  }, [id, envelopeFromStore, navigate])
+
+  /** 是不是刚拍完的这一份。掌图与自动生成都只认它，不能串到别的旧记录上 */
+  const fresh = Boolean(envelope && envelopeFromStore?.analysisId === envelope.analysisId)
 
   /* ---- 新分析：生成报告 ---- */
   const generate = useCallback(async () => {
@@ -104,6 +151,7 @@ export function Report() {
     try {
       session = new AnalysisSession(createProvider(providerId, cfg.apiKey, cfg.model, cfg.baseUrl), envelope)
     } catch (e) {
+      startedRef.current = false
       setError(e instanceof Error ? e.message : '还没配置 API Key')
       setStage('error')
       return
@@ -121,23 +169,14 @@ export function Report() {
         beat()
         if (ev.delta) setReport((r) => r + ev.delta)
         if (ev.regenerating) {
-          setRegenReasons(ev.regenerating)
           setStage('regenerating')
           setReport('')
         }
         if (ev.done) {
           setReport(ev.done.text)
           setStage('done')
-          const rec: HistoryRecord = {
-            id: envelope.analysisId,
-            type: envelope.analysisType,
-            createdAt: Date.now(),
-            envelope,
-            report: ev.done.text,
-            followUps: [],
-          }
-          void saveRecord(rec)
-          setRecordId(envelope.analysisId)
+          startedRef.current = false
+          void updateRecord(envelope.analysisId, { report: ev.done.text }).catch(() => {})
         }
       }
     } catch (e) {
@@ -156,8 +195,10 @@ export function Report() {
   }, [envelope, providerId, cfg.apiKey, cfg.model, cfg.baseUrl, beat])
 
   useEffect(() => {
-    if (!id && envelope && stage === 'idle') void generate()
-  }, [id, envelope, stage, generate])
+    if (stage !== 'local' || !fresh || !configured || autoTriedRef.current) return
+    autoTriedRef.current = true
+    void generate()
+  }, [stage, fresh, configured, generate])
 
   useEffect(() => () => abortRef.current?.abort(), [])
 
@@ -220,7 +261,7 @@ export function Report() {
         if (ev.done) {
           setFollowUps((f) => [...f, { question: q, answer: ev.done!.text }])
           setPending('')
-          if (recordId) void appendFollowUp(recordId, q, ev.done.text)
+          if (envelope) void appendFollowUp(envelope.analysisId, q, ev.done.text).catch(() => {})
         }
       }
     } catch (err) {
@@ -240,14 +281,47 @@ export function Report() {
     }
   }
 
+  const digest = useMemo(() => (envelope ? buildDigest(envelope) : null), [envelope])
+
+  useEffect(() => {
+    if (!toast) return
+    const t = setTimeout(() => setToast(null), 2400)
+    return () => clearTimeout(t)
+  }, [toast])
+
+  async function onShare(mode: 'share' | 'copy') {
+    if (!envelope) return
+    const title = [label.trim(), spec?.name].filter(Boolean).join(' · ')
+    const text = buildShareText({ title, envelope, report, disclaimer: SHORT_DISCLAIMER })
+    try {
+      if (mode === 'share') await navigator.share({ title, text })
+      else {
+        await navigator.clipboard.writeText(text)
+        setToast('已复制，可以粘贴给别人看')
+      }
+    } catch (e) {
+      // 用户自己关掉分享面板不算失败
+      if (e instanceof Error && e.name === 'AbortError') return
+      setToast('没有成功，换另一个按钮试试')
+    }
+  }
+
+  if (stage === 'loading') {
+    return (
+      <div className="page flex items-center justify-center">
+        <p className="text-[14px] text-subtle">读取中</p>
+      </div>
+    )
+  }
+
   /* ---- 无数据 ---- */
-  if (!envelope) {
+  if (!envelope || !digest) {
     return (
       <div className="page px-6 pt-8 pb-16">
         <Header title="报告" onBack={() => navigate('/')} />
         <div className="rule-gold my-6" />
-        <p className="text-[13px] text-muted">还没有进行中的分析。</p>
-        <Link to="/" className="btn-seal mt-6 h-12 w-full text-[15px]">
+        <p className="text-[14px] text-muted">没找到这份报告，可能已经删掉了。</p>
+        <Link to="/" className="btn-seal mt-6 h-12 w-full text-[16px]">
           去看一相
         </Link>
       </div>
@@ -255,9 +329,10 @@ export function Report() {
   }
 
   const busy = stage === 'streaming' || stage === 'regenerating'
+  const canShare = typeof navigator.share === 'function'
 
   return (
-    <div className="page px-6 pt-8 pb-16">
+    <div className="page px-5 pt-8 pb-16">
       <Header
         title={spec?.name ?? '报告'}
         onBack={() => {
@@ -267,23 +342,81 @@ export function Report() {
         }}
       />
 
-      <p
-        className="mt-5 border-l-2 py-2 pl-3 text-[12px] leading-relaxed text-muted"
-        style={{ borderColor: 'var(--color-cinnabar-500)' }}
-      >
-        {BANNER}
-      </p>
+      <p className="mt-4 text-center text-[13px] text-subtle">{BANNER}</p>
 
-      <div className="rule-gold my-6" />
-
-      <div className="flex flex-col gap-5">
-        <ScoreCardView
-          scorecard={envelope.scorecard}
-          features={envelope.features}
-          accent={accent}
+      <div className="mt-4 flex flex-col gap-4">
+        <input
+          value={label}
+          onChange={(e) => {
+            // 边打边存：等失焦再存的话，打完直接刷新或切走就丢了
+            setLabel(e.target.value)
+            void updateRecord(envelope.analysisId, { label: e.target.value.trim() }).catch(() => {})
+          }}
+          maxLength={20}
+          aria-label="给这份记录起个名字"
+          placeholder="起个名字，方便以后找，比如「我 · 冬天」"
+          className="w-full border-b bg-transparent py-2.5 outline-none"
+          style={{ borderColor: 'var(--line-strong)' }}
         />
 
-        {palmOverlays.length > 0 && (
+        <DigestCard digest={digest} />
+
+        <div ref={tabsRef} role="tablist" aria-label="报告内容" className="grid grid-cols-2 border-b" style={{ borderColor: 'var(--line)' }}>
+          {(
+            [
+              ['read', '解读'],
+              ['basis', '依据'],
+            ] as const
+          ).map(([k, name]) => (
+            <button
+              key={k}
+              type="button"
+              role="tab"
+              id={`tab-${k}`}
+              aria-selected={tab === k}
+              aria-controls={`panel-${k}`}
+              onClick={() => setTab(k)}
+              className="font-title min-h-12 border-b-2 text-[16px] tracking-[0.15em]"
+              style={{
+                borderColor: tab === k ? accent : 'transparent',
+                color: tab === k ? 'var(--fg-base)' : 'var(--fg-subtle)',
+              }}
+            >
+              {name}
+            </button>
+          ))}
+        </div>
+
+        {tab === 'basis' && (
+          <div role="tabpanel" id="panel-basis" aria-labelledby="tab-basis" className="flex flex-col gap-4">
+            {envelope.capture.quality.issues.length > 0 && (
+              <section className="card p-4">
+                <h2 className="font-title text-base tracking-[0.12em]">这张照片的局限</h2>
+                <ul className="mt-2 flex flex-col gap-1.5 text-[14px] leading-relaxed text-muted">
+                  {envelope.capture.quality.issues.map((i) => (
+                    <li key={i}>{i}</li>
+                  ))}
+                </ul>
+              </section>
+            )}
+            {envelope.configurations && <ConfigurationList data={envelope.configurations} />}
+            <VerdictList features={envelope.features} />
+            <FeatureList
+              features={envelope.features}
+              unavailable={envelope.unavailable}
+              accent={accent}
+            />
+          </div>
+        )}
+
+        <div
+          role="tabpanel"
+          id="panel-read"
+          aria-labelledby="tab-read"
+          hidden={tab !== 'read'}
+          className={tab === 'read' ? 'flex flex-col gap-4' : ''}
+        >
+        {fresh && palmOverlays.length > 0 && (
           <PalmChart
             overlays={palmOverlays}
             features={envelope.features}
@@ -297,40 +430,68 @@ export function Report() {
           />
         )}
 
-        <VerdictList features={envelope.features} accent={accent} />
-
-        <FeatureList
-          features={envelope.features}
-          unavailable={envelope.unavailable}
-          accent={accent}
-        />
+        {/* ---- 没有 AI 解读时：本地结果照样能看，并说清楚下一步 ---- */}
+        {stage === 'local' && (
+          <>
+            {envelope.configurations && <ConfigurationList data={envelope.configurations} />}
+            <VerdictList features={envelope.features} />
+            <section className="card p-5" style={{ borderColor: 'var(--line-strong)' }}>
+              <h2 className="font-title text-[17px] tracking-[0.06em]">想要一篇连贯的解读？</h2>
+              <p className="mt-2 text-[14px] leading-relaxed text-muted">
+                上面是按相书逐条查出来的，已经存进往迹。
+                {configured
+                  ? '再让 AI 把它们串起来讲，还能接着追问。'
+                  : '接上 AI 之后，能把它们串起来讲，还能接着追问。只需设置一次，这份结果会留着。'}
+              </p>
+              {configured ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    void generate()
+                    // 按钮在页面下方，正文从上面开始出 —— 把人带回去，不然看到的是半截
+                    tabsRef.current?.scrollIntoView({ block: 'start' })
+                  }}
+                  className="btn-seal mt-4 h-12 w-full text-[16px]"
+                >
+                  生成 AI 解读
+                </button>
+              ) : (
+                <Link
+                  to="/settings"
+                  state={{ from: `/report/${envelope.analysisId}` }}
+                  className="btn-seal mt-4 h-12 w-full text-[16px]"
+                >
+                  去接上 AI
+                </Link>
+              )}
+            </section>
+          </>
+        )}
 
         {/* ---- 报告正文 ---- */}
-        <section className="card p-4">
+        {stage !== 'local' && (
+        <section className="card p-5" aria-busy={busy}>
           {stage === 'regenerating' && (
-            <div className="mb-4 border-l-2 py-2 pl-3" style={{ borderColor: accent }}>
-              <p className="text-[12px] text-muted">措辞不合规范，正在重新生成</p>
-              {regenReasons.slice(0, 2).map((r) => (
-                <p key={r} className="mt-1 text-[11px] leading-relaxed text-subtle">
-                  {r}
-                </p>
-              ))}
-            </div>
+            <p className="mb-4 text-[14px] text-muted">初稿有几处不妥，正在重写一遍</p>
           )}
 
           {stage === 'error' ? (
             <div className="py-6 text-center">
-              <p className="text-[13px] text-muted">{error}</p>
+              <p className="text-[14px] text-muted">{error}</p>
               <button
                 type="button"
-                onClick={() => {
-                  startedRef.current = false
-                  setStage('idle')
-                }}
-                className="btn-outline mt-4 h-11 px-8 text-[14px]"
+                onClick={() => void generate()}
+                className="btn-seal mt-4 h-12 px-8 text-[16px]"
               >
                 重试
               </button>
+              <Link
+                to="/settings"
+                state={{ from: `/report/${envelope.analysisId}` }}
+                className="mt-3 block py-2 text-[14px] text-muted underline underline-offset-4"
+              >
+                检查 AI 设置
+              </Link>
             </div>
           ) : report ? (
             <Markdown text={report} accent={accent} />
@@ -342,19 +503,22 @@ export function Report() {
                   className="h-1 w-1 animate-pulse rounded-full"
                   style={{ background: accent }}
                 />
-                <p className="font-title text-[13px] tracking-[0.2em] text-muted">
+                <p className="font-title text-[14px] tracking-[0.2em] text-muted">
                   正在推演{waited > 3 ? ` · ${waited}s` : ''}
                 </p>
               </div>
+              <p className="mt-3 text-[14px] leading-relaxed text-subtle">
+                上面的要点已经算好，可以先看。
+              </p>
               {waited > 20 && (
                 <div className="mt-4">
-                  <p className="text-[12px] leading-relaxed text-subtle">
+                  <p className="text-[13px] leading-relaxed text-subtle">
                     比平时久了一些。网络不稳时可以中断重来。
                   </p>
                   <button
                     type="button"
                     onClick={() => abortRef.current?.abort()}
-                    className="btn-outline mt-3 h-10 px-6 text-[13px]"
+                    className="btn-outline mt-3 h-10 px-6 text-[14px]"
                   >
                     中断
                   </button>
@@ -371,6 +535,13 @@ export function Report() {
             />
           )}
         </section>
+        )}
+
+        <ScoreCardView
+          scorecard={envelope.scorecard}
+          features={envelope.features}
+          accent={accent}
+        />
 
         {/* ---- 追问 ---- */}
         {stage === 'done' && (
@@ -379,7 +550,7 @@ export function Report() {
 
             {followUps.map((f, i) => (
               <div key={i} className="mb-5">
-                <p className="mb-2 text-[13px]" style={{ color: accent }}>
+                <p className="mb-2 text-[14px]" style={{ color: accent }}>
                   {f.question}
                 </p>
                 <Markdown text={f.answer} accent={accent} />
@@ -397,8 +568,8 @@ export function Report() {
                 className="mb-5 border-l-2 py-3 pl-3"
                 style={{ borderColor: 'var(--color-cinnabar-500)' }}
               >
-                <p className="mb-2 text-[13px]">{CARE_CARD.title}</p>
-                <p className="text-[12px] leading-loose whitespace-pre-line text-muted">
+                <p className="mb-2 text-[14px]">{CARE_CARD.title}</p>
+                <p className="text-[13px] leading-loose whitespace-pre-line text-muted">
                   {CARE_CARD.body}
                 </p>
               </div>
@@ -407,7 +578,7 @@ export function Report() {
             {/* ---- 预设问题：来自 docs/xiangshu-qa-knowledge.md ---- */}
             {presets.length > 0 && (
               <div className="mb-4">
-                <p className="mb-2 text-[11px] text-subtle">{PRESET_HINT}</p>
+                <p className="mb-2 text-[12px] text-subtle">{PRESET_HINT}</p>
                 <div className="flex flex-wrap gap-2">
                   {presets.map((p) => (
                     <button
@@ -415,8 +586,7 @@ export function Report() {
                       type="button"
                       disabled={asking}
                       onClick={() => void ask(p.text)}
-                      className="border px-3 py-1.5 text-left text-[12px] text-muted disabled:opacity-40"
-                      style={{ borderColor: 'var(--line)', borderRadius: 2 }}
+                      className="chip text-left disabled:opacity-40"
                     >
                       {p.text}
                     </button>
@@ -430,11 +600,11 @@ export function Report() {
                 className="mb-4 border-l-2 py-2 pl-3"
                 style={{ borderColor: 'var(--color-cinnabar-500)' }}
               >
-                <p className="text-[12px] leading-relaxed text-muted">{askError}</p>
+                <p className="text-[13px] leading-relaxed text-muted">{askError}</p>
                 <button
                   type="button"
                   onClick={() => setAskError(null)}
-                  className="mt-1.5 text-[11px] text-subtle underline"
+                  className="mt-1.5 text-[12px] text-subtle underline"
                 >
                   知道了
                 </button>
@@ -447,7 +617,7 @@ export function Report() {
                 onChange={(e) => setQuestion(e.target.value)}
                 placeholder="想再问点什么？"
                 disabled={asking}
-                className="min-w-0 flex-1 border bg-transparent px-3 py-2.5 text-[13px] outline-none"
+                className="min-w-0 flex-1 border bg-transparent px-3 py-2.5 text-[14px] outline-none"
                 style={{ borderColor: 'var(--line)', borderRadius: 2 }}
               />
               {asking ? (
@@ -455,7 +625,7 @@ export function Report() {
                 <button
                   type="button"
                   onClick={() => abortRef.current?.abort()}
-                  className="btn-outline shrink-0 px-5 text-[14px]"
+                  className="btn-outline shrink-0 px-5 text-[15px]"
                 >
                   停
                 </button>
@@ -463,7 +633,7 @@ export function Report() {
                 <button
                   type="submit"
                   disabled={!question.trim()}
-                  className="btn-seal shrink-0 px-5 text-[14px]"
+                  className="btn-seal shrink-0 px-5 text-[15px]"
                 >
                   问
                 </button>
@@ -472,30 +642,52 @@ export function Report() {
           </section>
         )}
 
+        </div>
+
+        {!busy && (
+          <div className="flex gap-3">
+            {canShare && (
+              <button type="button" onClick={() => void onShare('share')} className="btn-outline h-12 flex-1 text-[15px]">
+                分享
+              </button>
+            )}
+            <button type="button" onClick={() => void onShare('copy')} className="btn-outline h-12 flex-1 text-[15px]">
+              复制全文
+            </button>
+          </div>
+        )}
+
         {/* ---- 免责声明：由 App 渲染，不经过 AI ---- */}
         <section className="pt-2">
           <div className="rule-gold mb-5" />
-          <p className="mb-3 text-[11px] tracking-[0.2em] text-subtle">免责声明</p>
-          <p className="text-[11px] leading-loose whitespace-pre-line text-subtle">
+          <p className="mb-3 text-[12px] tracking-[0.2em] text-subtle">免责声明</p>
+          <p className="text-[12px] leading-loose whitespace-pre-line text-subtle">
             {FULL_DISCLAIMER.replaceAll('**', '')}
           </p>
         </section>
 
         <div className="flex gap-3">
-          <Link to="/history" className="btn-outline h-12 flex-1 text-[14px]">
+          <Link to="/history" className="btn-outline h-12 flex-1 text-[15px]">
             往迹
           </Link>
           <Link
             to="/"
             onClick={() => reset()}
-            className="btn-outline h-12 flex-1 text-[14px]"
+            className="btn-outline h-12 flex-1 text-[15px]"
           >
             再看一相
           </Link>
         </div>
 
-        <p className="text-center text-[11px] text-subtle">{SHORT_DISCLAIMER}</p>
       </div>
+
+      <p
+        role="status"
+        className={toast ? 'fixed inset-x-6 bottom-8 z-10 rounded-lg px-4 py-3 text-center text-[14px]' : 'sr-only'}
+        style={toast ? { background: 'var(--fg-base)', color: 'var(--bg-base)' } : undefined}
+      >
+        {toast}
+      </p>
     </div>
   )
 }
@@ -506,7 +698,7 @@ function Header({ title, onBack }: { title: string; onBack: () => void }) {
       <button
         type="button"
         onClick={onBack}
-        className="font-title text-[13px] tracking-[0.1em] text-muted"
+        className="nav-link font-title text-[15px] text-muted"
       >
         ← 首页
       </button>

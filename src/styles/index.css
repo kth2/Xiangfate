@@ -58,8 +58,11 @@
   --bg-raised: var(--color-ink-800);
   --bg-sunken: #100e0c;
   --fg-base: var(--color-paper-100);
-  --fg-muted: var(--color-ink-300);
-  --fg-subtle: var(--color-ink-400);
+  /* 小字在暗底上要读得清：正文 ≥ 7:1，辅助说明 ≥ 4.5:1 */
+  --fg-muted: #b8ae9e;
+  --fg-subtle: #978d7f;
+  --tone-gui: var(--color-gold-400);
+  --tone-ji: #dc7a70;
   --line: rgb(255 255 255 / 0.08);
   --line-strong: rgb(200 169 106 / 0.28);
   --grain-opacity: 0.035;
@@ -75,9 +78,30 @@ html:not(.dark) {
   --line: rgb(28 26 23 / 0.1);
   --line-strong: rgb(168 137 76 / 0.35);
   --grain-opacity: 0.045;
+  --tone-gui: #7a5f2b;
+  --tone-ji: var(--color-cinnabar-500);
+  --color-shou: #7f6530; /* 赭金在宣纸底上太淡，压深一档 */
+}
+
+/* 四相配色在墨底上提亮 —— 原色当文字用只有 2:1 左右，看不清 */
+html.dark {
+  --color-mian: #d8695f;
+  --color-shou: #c8a96a;
+  --color-gu: #8fa9b8;
+  --color-ti: #9db07f;
 }
 
 @layer base {
+  :focus-visible {
+    outline: 2px solid var(--color-gold-400);
+    outline-offset: 2px;
+  }
+
+  /* 小于 16px 时 iOS 一聚焦就会放大整页 */
+  input {
+    font-size: 16px !important;
+  }
+
   * {
     -webkit-tap-highlight-color: transparent;
   }
@@ -177,6 +201,30 @@ html:not(.dark) {
   }
   .btn-outline:active {
     background-color: var(--bg-sunken);
+  }
+
+  /* 顶栏的文字链接：字小，但手指能按到的范围不能小 */
+  .nav-link {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    margin: -12px 0;
+  }
+
+  /* 可多选的小标签 */
+  .chip {
+    min-height: 40px;
+    padding: 0.4rem 0.9rem;
+    border: 1px solid var(--line-strong);
+    border-radius: 999px;
+    font-size: 14px;
+    color: var(--fg-muted);
+  }
+  .chip[aria-pressed='true'],
+  .chip[aria-checked='true'] {
+    background: var(--color-cinnabar-500);
+    border-color: var(--color-cinnabar-500);
+    color: var(--color-paper-50);
   }
 
   /* 回纹分隔线（新中式常见的雷纹意象，用渐变简化） */

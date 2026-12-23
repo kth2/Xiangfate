@@ -86,11 +86,11 @@ function PrimaryChart({
         <div className="mb-1 flex items-baseline justify-between gap-3">
           <h2 className="font-title text-sm tracking-[0.2em]">
             掌纹标注 · {SIDE_LABEL[overlay.side]}
-            {overlay.role && <span className="ml-2 text-[11px] text-subtle">论{overlay.role}</span>}
+            {overlay.role && <span className="ml-2 text-[12px] text-subtle">论{overlay.role}</span>}
           </h2>
           <SaveImageButton onClick={save} />
         </div>
-        <p className="text-[11px] leading-relaxed text-subtle">
+        <p className="text-[12px] leading-relaxed text-subtle">
           取自你那张照片，已裁到手掌并扶正。图上 {marked} 处标注对应下方条目，
           一条线一个颜色，号牌与列表同色。断语与释义均来自本次实测，未经 AI 改写。
         </p>
@@ -106,7 +106,7 @@ function PrimaryChart({
             {/* 号牌用的正是图上那条线的颜色 —— 颜色才是图与列表之间的索引，号只是备份 */}
             <span
               aria-hidden
-              className="mt-[2px] flex h-[22px] w-[22px] shrink-0 items-center justify-center border text-[11px] leading-none"
+              className="mt-[2px] flex h-[22px] w-[22px] shrink-0 items-center justify-center border text-[12px] leading-none"
               style={{
                 borderColor: mark.anchor ? colorOf(mark.name, mark.kind) : 'var(--line)',
                 background: mark.anchor ? colorOf(mark.name, mark.kind) : 'transparent',
@@ -118,24 +118,24 @@ function PrimaryChart({
             </span>
 
             <div className="min-w-0 flex-1">
-              <p className="text-[13px] leading-snug">
+              <p className="text-[14px] leading-snug">
                 <span className="font-title tracking-[0.08em]">{mark.name}</span>
                 {/* 图上没号有两种原因，别混成一句：没测到，还是测到了但号落在照片外 */}
                 {!mark.anchor &&
                   (items.length ? (
-                    <span className="ml-2 text-[11px] text-subtle">已测到 · 标号落在照片之外</span>
+                    <span className="ml-2 text-[12px] text-subtle">已测到 · 标号落在照片之外</span>
                   ) : (
-                    <span className="ml-2 text-[11px] text-subtle">未测到 · 图上未标号</span>
+                    <span className="ml-2 text-[12px] text-subtle">未测到 · 图上未标号</span>
                   ))}
               </p>
 
               {items.map((f) => (
                 <div key={f.id} className="mt-1.5">
-                  <p className="text-[13px] leading-relaxed">
+                  <p className="text-[14px] leading-relaxed">
                     <span style={{ color: accent }}>{f.label}</span>
                     <span className="text-muted">　{f.meaning}</span>
                   </p>
-                  <p className="mt-1 text-[11px] leading-relaxed text-subtle">
+                  <p className="mt-1 text-[12px] leading-relaxed text-subtle">
                     {f.evidence}
                     {f.source && ` · 《${f.source}》`}
                   </p>
@@ -145,12 +145,12 @@ function PrimaryChart({
               {items.length === 0 &&
                 (missing.length ? (
                   missing.map((u) => (
-                    <p key={u.id} className="mt-1.5 text-[12px] leading-relaxed text-muted">
+                    <p key={u.id} className="mt-1.5 text-[13px] leading-relaxed text-muted">
                       {u.detail}
                     </p>
                   ))
                 ) : (
-                  <p className="mt-1.5 text-[12px] leading-relaxed text-muted">
+                  <p className="mt-1.5 text-[13px] leading-relaxed text-muted">
                     这条本次没有测到，报告里也不会替它编话。
                   </p>
                 ))}
@@ -185,11 +185,11 @@ function OtherHandChart({
         <div className="mb-1 flex items-baseline justify-between gap-3">
           <h2 className="font-title text-sm tracking-[0.2em]">
             另一手 · {SIDE_LABEL[overlay.side]}
-            {overlay.role && <span className="ml-2 text-[11px] text-subtle">论{overlay.role}</span>}
+            {overlay.role && <span className="ml-2 text-[12px] text-subtle">论{overlay.role}</span>}
           </h2>
           <SaveImageButton onClick={save} />
         </div>
-        <p className="text-[11px] leading-relaxed text-subtle">
+        <p className="text-[12px] leading-relaxed text-subtle">
           这一只只描纹、不另出断语 —— 断语是从惯用手量出来的，搬过来就不是它了。
           掌丘也不标：饱满度只算了惯用手一只。
         </p>
@@ -200,28 +200,28 @@ function OtherHandChart({
       </div>
 
       <div className="p-4">
-        <h3 className="font-title mb-2 text-[13px] tracking-[0.1em]">先天与后天之差</h3>
+        <h3 className="font-title mb-2 text-[14px] tracking-[0.1em]">先天与后天之差</h3>
         {!contrast ? (
-          <p className="text-[12px] leading-relaxed text-muted">
+          <p className="text-[13px] leading-relaxed text-muted">
             对照暂缺 —— 需要两只手都拍到，且答了哪只是惯用手。没有惯用手就分不清
             哪只论后天，硬按左右分派会把话说反。
           </p>
         ) : notable.length === 0 ? (
-          <p className="text-[12px] leading-relaxed text-muted">
+          <p className="text-[13px] leading-relaxed text-muted">
             两手可对照的 {contrast.items.length} 条主线差异都不显著 ——
             传统读作先天与后天相去不远，本色与所为大致一路。
           </p>
         ) : (
           <ul className="flex flex-col gap-2.5">
             {notable.map((i) => (
-              <li key={i.line} className="text-[12px] leading-relaxed">
+              <li key={i.line} className="text-[13px] leading-relaxed">
                 <span className="font-title tracking-[0.08em]">{i.line}</span>
                 <span className="text-muted">
                   　{describeDelta(i.dLengthRatio, '长')}
                   {describeDelta(i.dDepth, '深')}
                   {describeDelta(i.dContinuity, '连续')}
                 </span>
-                <span className="ml-1 text-[11px] text-subtle">
+                <span className="ml-1 text-[12px] text-subtle">
                   （后天 − 先天：长 {fmt(i.dLengthRatio)}、深 {fmt(i.dDepth)}、连续 {fmt(i.dContinuity)}）
                 </span>
               </li>
@@ -265,7 +265,7 @@ function SaveImageButton({ onClick }: { onClick: () => void }) {
     <button
       type="button"
       onClick={onClick}
-      className="text-[11px] text-subtle underline"
+      className="text-[12px] text-subtle underline"
     >
       保存图片
     </button>

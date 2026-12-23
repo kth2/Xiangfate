@@ -18,6 +18,13 @@ export interface PresetQuestion {
   topic: QaTopic
 }
 
+/** 四类通用、排在最前：术语多的报告，先给一条说人话的路 */
+const PLAIN: PresetQuestion = {
+  id: 'plain',
+  text: '用大白话，把我的整体特点再讲一遍',
+  topic: 'overall',
+}
+
 export const PRESET_QUESTIONS: Record<AnalysisType, PresetQuestion[]> = {
   mianxiang: [
     { id: 'mian-overall', text: '我的面相整体格局如何？', topic: 'overall' },
@@ -59,5 +66,5 @@ export const PRESET_QUESTIONS: Record<AnalysisType, PresetQuestion[]> = {
 export const PRESET_HINT = '可以直接点一个，也可以自己写'
 
 export function presetsFor(type: AnalysisType): PresetQuestion[] {
-  return PRESET_QUESTIONS[type] ?? []
+  return [PLAIN, ...(PRESET_QUESTIONS[type] ?? [])]
 }

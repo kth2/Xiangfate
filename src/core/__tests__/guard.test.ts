@@ -203,3 +203,11 @@ describe('追问前置检查', () => {
     expect(v.kind).toBe('major_decision')
   })
 })
+
+describe('空节兜底', () => {
+  it('写得短但有内容的小节要保留，只有真空的才补说明', () => {
+    const r = finalizeReport('## 状态提示\n气色尚匀，近期注意作息规律即可。\n\n## 断语\n\n', [], ['状态提示', '断语'])
+    expect(r.text).toContain('气色尚匀，近期注意作息规律即可。')
+    expect(r.text).toContain('暂略')
+  })
+})

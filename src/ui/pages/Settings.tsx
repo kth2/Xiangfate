@@ -1,5 +1,6 @@
 import { useState } from 'react'
-import { Link } from 'react-router'
+import { Link, useLocation } from 'react-router'
+import { clearAll } from '@/db/idb'
 import {
   PROVIDER_PRESETS,
   useSettings,
@@ -21,6 +22,10 @@ export function Settings() {
     theme,
     setTheme,
   } = useSettings()
+  const from = (useLocation().state as { from?: string } | null)?.from
+  const back = from ?? '/'
+  const fromReport = back.startsWith('/report/')
+  const [clearError, setClearError] = useState(false)
   const [revealed, setRevealed] = useState(false)
   const [cleared, setCleared] = useState(false)
   const [advanced, setAdvanced] = useState(false)
@@ -29,14 +34,22 @@ export function Settings() {
   const config = configs[provider]
 
   async function clearEverything() {
-    if (!confirm('清除所有历史记录与已缓存的模型？此操作不可撤销。')) return
-    releaseAll()
-    if ('caches' in window) {
-      const names = await caches.keys()
-      await Promise.all(names.map((n) => caches.delete(n)))
-    }
-    if ('indexedDB' in window) {
-      indexedDB.deleteDatabase('xiangfate')
+    if (!confirm('清除所有历史记录与已下载的识别模型？清掉就找不回来了。')) return
+    setCleared(false)
+    setClearError(false)
+    try {
+      // 清空表而不是删库：本页还连着这个库，deleteDatabase 会一直被挡住，
+      // 界面却已经显示「已清除」，记录其实都还在
+      await clearAll()
+      releaseAll()
+      if ('caches' in window) {
+        // 只清识别模型。应用自己的离线缓存留着，不然清完离线就打不开了
+        const names = (await caches.keys()).filter((n) => n.startsWith('mediapipe-'))
+        await Promise.all(names.map((n) => caches.delete(n)))
+      }
+    } catch {
+      setClearError(true)
+      return
     }
     clearModelCache()
     setCleared(true)
@@ -45,7 +58,7 @@ export function Settings() {
   return (
     <div className="page px-6 pt-8 pb-16">
       <div className="flex items-center justify-between">
-        <Link to="/" className="font-title text-[13px] tracking-[0.1em] text-muted">
+        <Link to={back} className="nav-link font-title text-[15px] text-muted">
           ← 返回
         </Link>
         <h1 className="font-title text-base tracking-[0.25em]">设置</h1>
@@ -57,9 +70,9 @@ export function Settings() {
       {/* ---- AI 接口 ---- */}
       <section className="mb-10">
         <h2 className="font-title mb-1 text-sm tracking-[0.15em]">AI 接口</h2>
-        <p className="mb-4 text-[12px] leading-relaxed text-subtle">
-          特征提取不需要联网，但生成解读文字需要一个 AI 接口。填你自己的 Key，
-          它只存在这台设备的浏览器里。
+        <p className="mb-4 text-[13px] leading-relaxed text-subtle">
+          不接也能看相书断语。接上之后，AI 会把结果写成连贯的解读，还能追问。
+          用你自己的 Key，只存在这台设备上。
         </p>
 
         <div className="mb-4 flex gap-2">
@@ -68,7 +81,7 @@ export function Settings() {
               key={p}
               type="button"
               onClick={() => setProvider(p)}
-              className="flex-1 border py-2.5 text-[13px] transition-colors"
+              className="flex-1 border py-2.5 text-[14px] transition-colors"
               style={{
                 borderColor: p === provider ? 'var(--color-gold-400)' : 'var(--line)',
                 color: p === provider ? 'var(--fg-base)' : 'var(--fg-subtle)',
@@ -80,36 +93,52 @@ export function Settings() {
           ))}
         </div>
 
-        <p className="mb-4 text-[12px] leading-relaxed text-muted">{preset.note}</p>
+        <p className="mb-4 text-[13px] leading-relaxed text-muted">{preset.note}</p>
 
-        <label className="mb-2 block text-[13px]">API Key</label>
-        <div className="mb-2 flex gap-2">
+        <ol className="mb-4 flex list-decimal flex-col gap-1 pl-5 text-[14px] leading-relaxed text-muted">
+          <li>
+            打开{' '}
+            <a
+              href={preset.keyUrl}
+              target="_blank"
+              rel="noreferrer noopener"
+              className="text-[var(--tone-gui)] underline underline-offset-4"
+            >
+              {preset.name} 的 Key 页面
+            </a>
+            ，登录后新建一个
+          </li>
+          <li>复制那串字符，粘贴到下面</li>
+        </ol>
+
+        <label htmlFor="api-key" className="mb-2 block text-[14px]">
+          API Key
+        </label>
+        <div className="mb-5 flex gap-2">
           <input
+            id="api-key"
             type={revealed ? 'text' : 'password'}
             value={config.apiKey}
             onChange={(e) => setApiKey(provider, e.target.value)}
             placeholder="粘贴你的 API Key"
             autoComplete="off"
             spellCheck={false}
-            className="min-w-0 flex-1 border bg-transparent px-3 py-2.5 font-mono text-[13px] outline-none"
+            className="min-w-0 flex-1 border bg-transparent px-3 py-2.5 font-mono text-[14px] outline-none"
             style={{ borderColor: 'var(--line)', borderRadius: 2 }}
           />
           <button
             type="button"
             onClick={() => setRevealed((v) => !v)}
-            className="btn-outline shrink-0 px-3 text-[12px]"
+            className="btn-outline shrink-0 px-3 text-[13px]"
           >
             {revealed ? '隐藏' : '显示'}
           </button>
         </div>
-        <a
-          href={preset.keyUrl}
-          target="_blank"
-          rel="noreferrer noopener"
-          className="mb-5 inline-block text-[12px] text-[var(--color-gold-400)] underline-offset-4"
-        >
-          去 {preset.name} 申请 Key →
-        </a>
+        {fromReport && config.apiKey.trim() && (
+          <Link to={back} className="btn-seal mt-2 mb-5 h-12 w-full text-[16px]">
+            好了，回去生成解读
+          </Link>
+        )}
 
         <ModelPicker
           provider={provider}
@@ -123,24 +152,24 @@ export function Settings() {
         <button
           type="button"
           onClick={() => setAdvanced((v) => !v)}
-          className="mt-4 text-[12px] text-subtle"
+          className="mt-4 text-[13px] text-subtle"
         >
           {advanced ? '收起高级设置' : '高级设置（自定义接口地址）'}
         </button>
 
         {advanced && (
           <div className="mt-3">
-            <label className="mb-2 block text-[13px]">接口地址</label>
+            <label className="mb-2 block text-[14px]">接口地址</label>
             <input
               value={config.baseUrl}
               onChange={(e) => setBaseUrl(provider, e.target.value)}
               placeholder={DEFAULT_BASE_URL[provider]}
               autoComplete="off"
               spellCheck={false}
-              className="w-full border bg-transparent px-3 py-2.5 font-mono text-[12px] outline-none"
+              className="w-full border bg-transparent px-3 py-2.5 font-mono text-[13px] outline-none"
               style={{ borderColor: 'var(--line)', borderRadius: 2 }}
             />
-            <p className="mt-2 text-[11px] leading-relaxed text-subtle">
+            <p className="mt-2 text-[12px] leading-relaxed text-subtle">
               留空用默认地址。只有在走自建代理或镜像时才需要改；
               填错会导致模型列表和解读都失败。
             </p>
@@ -151,7 +180,7 @@ export function Settings() {
           className="mt-4 border-l-2 py-2 pl-3"
           style={{ borderColor: 'var(--color-cinnabar-500)' }}
         >
-          <p className="text-[12px] leading-relaxed text-muted">
+          <p className="text-[13px] leading-relaxed text-muted">
             这是 BYO Key 模式：Key 存在你的浏览器里，请求直接从你的设备发往服务商。
             不要在公用设备上填写。如果你要把这个应用公开部署给别人用，
             请改用代理模式（见 README）。
@@ -174,7 +203,7 @@ export function Settings() {
               key={mode}
               type="button"
               onClick={() => setTheme(mode)}
-              className="flex-1 border py-2.5 text-[13px] transition-colors"
+              className="flex-1 border py-2.5 text-[14px] transition-colors"
               style={{
                 borderColor: mode === theme ? 'var(--color-gold-400)' : 'var(--line)',
                 color: mode === theme ? 'var(--fg-base)' : 'var(--fg-subtle)',
@@ -190,18 +219,21 @@ export function Settings() {
       {/* ---- 数据 ---- */}
       <section>
         <h2 className="font-title mb-1 text-sm tracking-[0.15em]">数据</h2>
-        <p className="mb-4 text-[12px] leading-relaxed text-subtle">
+        <p className="mb-4 text-[13px] leading-relaxed text-subtle">
           历史记录存在本地 IndexedDB，从不上传。照片从来没有被保存过。
         </p>
         <button
           type="button"
           onClick={() => void clearEverything()}
-          className="btn-outline h-11 w-full text-[14px]"
+          className="btn-outline h-11 w-full text-[15px]"
           style={{ borderColor: 'var(--color-cinnabar-500)' }}
         >
           清除历史记录与模型缓存
         </button>
-        {cleared && <p className="mt-3 text-center text-[12px] text-muted">已清除</p>}
+        <p role="status" className="mt-3 text-center text-[14px] text-muted">
+          {cleared && '已清除'}
+          {clearError && '没有清成功，关掉其他相由页面再试一次'}
+        </p>
       </section>
     </div>
   )

@@ -17,7 +17,7 @@ export function About() {
   return (
     <div className="page px-6 pt-8 pb-16">
       <div className="flex items-center justify-between">
-        <Link to="/" className="font-title text-[13px] tracking-[0.1em] text-muted">
+        <Link to="/" className="nav-link font-title text-[15px] text-muted">
           ← 返回
         </Link>
         <h1 className="font-title text-base tracking-[0.25em]">关于</h1>
@@ -28,7 +28,7 @@ export function About() {
 
       <section className="mb-10">
         <h2 className="font-title mb-3 text-sm tracking-[0.15em]">这是什么</h2>
-        <p className="text-[13px] leading-loose text-muted">
+        <p className="text-[14px] leading-loose text-muted">
           一个把传统相术当作文化来玩的应用。你拍一张照片，
           应用在你的设备本地提取几何特征，把算出来的数值交给 AI，
           用传统相书的框架生成一份解读。
@@ -48,12 +48,12 @@ export function About() {
                   style={{ background: s.accent, opacity: 0.8 }}
                 />
                 <div>
-                  <p className="font-title text-[15px] tracking-[0.1em]">
+                  <p className="font-title text-[16px] tracking-[0.1em]">
                     {s.name}
-                    <span className="ml-2 text-[11px] tracking-normal text-subtle">{s.pinyin}</span>
+                    <span className="ml-2 text-[12px] tracking-normal text-subtle">{s.pinyin}</span>
                   </p>
-                  <p className="mt-1 text-[12px] text-muted">{s.aspects.join(' · ')}</p>
-                  <p className="mt-1 text-[11px] text-subtle">
+                  <p className="mt-1 text-[13px] text-muted">{s.aspects.join(' · ')}</p>
+                  <p className="mt-1 text-[12px] text-subtle">
                     出处：{s.classics.map((c) => `《${c}》`).join('')}
                   </p>
                 </div>
@@ -69,10 +69,10 @@ export function About() {
           {CLASSICS.map((c) => (
             <div key={c.name} className="flex items-baseline justify-between gap-3">
               <div>
-                <span className="font-title text-[13px]">《{c.name}》</span>
-                <span className="ml-2 text-[11px] text-subtle">{c.author}</span>
+                <span className="font-title text-[14px]">《{c.name}》</span>
+                <span className="ml-2 text-[12px] text-subtle">{c.author}</span>
               </div>
-              <span className="shrink-0 text-right text-[11px] text-subtle">{c.note}</span>
+              <span className="shrink-0 text-right text-[12px] text-subtle">{c.note}</span>
             </div>
           ))}
         </div>
@@ -80,13 +80,13 @@ export function About() {
 
       <section className="mb-10">
         <h2 className="font-title mb-3 text-sm tracking-[0.15em]">关于那些「不好听的话」</h2>
-        <p className="text-[13px] leading-loose text-muted">
+        <p className="text-[14px] leading-loose text-muted">
           传统相书成书于千百年前，里面有不少在今天看来属于人格贬损、性别偏见、
           身材歧视和伪医学断言的内容 —— 比如「耳小薄削主短命」「掌色发黄主肝胆问题」。
           这些内容没有进入本应用的规则库。我们保留传统相术的框架、术语和观察角度，
           剔除其中的贬损性判断。
         </p>
-        <p className="mt-3 text-[13px] leading-loose text-muted">
+        <p className="mt-3 text-[14px] leading-loose text-muted">
           另外：测不到的东西我们不会瞎猜。比如骨相里的枕骨、顶骨、耳后骨，
           任何照片都拍不到，报告里会如实写明「未观测，不作论断」。
         </p>
@@ -96,16 +96,16 @@ export function About() {
 
       <section className="mb-10">
         <h2 className="font-title mb-3 text-sm tracking-[0.15em]">免责声明</h2>
-        <p className="text-[12px] leading-loose whitespace-pre-line text-subtle">
+        <p className="text-[13px] leading-loose whitespace-pre-line text-subtle">
           {FULL_DISCLAIMER.replaceAll('**', '')}
         </p>
       </section>
 
       <div className="flex flex-col items-center gap-3">
         <Seal size={40} />
-        <p className="text-[11px] text-subtle">相由心生 · 命由己造</p>
+        <p className="text-[12px] text-subtle">相由心生 · 命由己造</p>
         {/* PWA 会拿旧壳顶一阵子。出问题时先对一下这个，再判断是不是版本没更新 */}
-        <p className="text-[10px] text-subtle">构建 {__BUILD_ID__}</p>
+        <p className="text-[12px] text-subtle">构建 {__BUILD_ID__}</p>
       </div>
     </div>
   )

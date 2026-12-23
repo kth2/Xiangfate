@@ -74,8 +74,8 @@ export function normalizeBaseUrl(provider: ProviderId, baseUrl?: string | null):
 
 const FALLBACK: Record<ProviderId, ModelInfo[]> = {
   gemini: [
-    { id: 'gemini-3.1-flash-lite', label: 'Gemini 3.1 Flash', contextLength: 1_048_576, free: true },
-    { id: 'gemini-3.5-flash', label: 'Gemini 3.5 flash', contextLength: 1_048_576, free: false },
+    { id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash-Lite', contextLength: 1_048_576, free: false },
+    { id: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash', contextLength: 1_048_576, free: false },
   ],
   openrouter: [
     {
