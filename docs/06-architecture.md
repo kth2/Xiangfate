@@ -299,7 +299,7 @@ FollowUpChat（多轮追问）
 # .env.example
 VITE_AI_MODE=byok                    # byok | proxy
 VITE_DEFAULT_PROVIDER=gemini         # gemini | openrouter
-VITE_DEFAULT_MODEL=gemini-2.5-flash
+VITE_DEFAULT_MODEL=gemini-3.5-flash-lite
 
 # proxy 模式下前端只需要知道代理地址，不接触 Key
 VITE_PROXY_ENDPOINT=/api/analyze

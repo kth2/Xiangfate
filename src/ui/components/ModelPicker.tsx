@@ -91,12 +91,12 @@ export function ModelPicker({
   return (
     <div className="flex flex-col gap-3">
       <div className="flex items-baseline justify-between">
-        <label className="text-[13px]">模型</label>
+        <label className="text-[14px]">模型</label>
         <button
           type="button"
           onClick={() => void load(true)}
           disabled={loading || !canList}
-          className="text-[12px] disabled:opacity-40"
+          className="text-[13px] disabled:opacity-40"
           style={{ color: accent }}
         >
           {loading ? '拉取中…' : '刷新列表'}
@@ -104,7 +104,7 @@ export function ModelPicker({
       </div>
 
       {!canList && (
-        <p className="text-[12px] leading-relaxed text-subtle">
+        <p className="text-[13px] leading-relaxed text-subtle">
           先填上面的 API Key，才能拉取可用模型列表。
         </p>
       )}
@@ -114,18 +114,18 @@ export function ModelPicker({
         className="flex items-center justify-between gap-2 border px-3 py-2.5"
         style={{ borderColor: staleSelection ? 'var(--color-cinnabar-500)' : accent, borderRadius: 2 }}
       >
-        <span className="min-w-0 flex-1 truncate font-mono text-[13px]">
+        <span className="min-w-0 flex-1 truncate font-mono text-[14px]">
           {value || '（未选择）'}
         </span>
         {!selectedKnown && value && (
-          <span className="shrink-0 text-[11px] text-subtle">自填</span>
+          <span className="shrink-0 text-[12px] text-subtle">自填</span>
         )}
       </div>
 
       {/* 选中的模型不在服务商的实时列表里 —— 多半是被下线了，说清楚比默默失败强 */}
       {staleSelection && (
         <p
-          className="border-l-2 py-1.5 pl-3 text-[12px] leading-relaxed text-muted"
+          className="border-l-2 py-1.5 pl-3 text-[13px] leading-relaxed text-muted"
           style={{ borderColor: 'var(--color-cinnabar-500)' }}
         >
           这个模型不在服务商当前的可用列表里，可能已经下线或改名。
@@ -135,7 +135,7 @@ export function ModelPicker({
 
       {error && (
         <p
-          className="border-l-2 py-1.5 pl-3 text-[12px] leading-relaxed text-muted"
+          className="border-l-2 py-1.5 pl-3 text-[13px] leading-relaxed text-muted"
           style={{ borderColor: 'var(--color-cinnabar-500)' }}
         >
           {error}
@@ -148,7 +148,7 @@ export function ModelPicker({
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder={`搜索 ${models.length} 个模型…`}
-            className="border bg-transparent px-3 py-2.5 text-[13px] outline-none"
+            className="border bg-transparent px-3 py-2.5 text-[14px] outline-none"
             style={{ borderColor: 'var(--line)', borderRadius: 2 }}
           />
 
@@ -157,7 +157,7 @@ export function ModelPicker({
             style={{ borderColor: 'var(--line)', borderRadius: 2 }}
           >
             {shown.length === 0 && (
-              <li className="px-3 py-4 text-center text-[12px] text-subtle">
+              <li className="px-3 py-4 text-center text-[13px] text-subtle">
                 没有匹配的模型，可以手动填 ID
               </li>
             )}
@@ -172,7 +172,7 @@ export function ModelPicker({
             ))}
           </ul>
 
-          <p className="text-[11px] text-subtle">
+          <p className="text-[12px] text-subtle">
             {result?.source === 'live'
               ? '刚从服务商拉取'
               : result?.source === 'cache'
@@ -186,7 +186,7 @@ export function ModelPicker({
       <button
         type="button"
         onClick={() => setManual((v) => !v)}
-        className="self-start text-[12px] text-subtle"
+        className="self-start text-[13px] text-subtle"
       >
         {manual ? '收起' : '手动填写模型 ID'}
       </button>
@@ -195,10 +195,10 @@ export function ModelPicker({
         <input
           value={value}
           onChange={(e) => onChange(e.target.value)}
-          placeholder="例如 gemini-2.5-flash"
+          placeholder="例如 gemini-3.5-flash-lite"
           autoComplete="off"
           spellCheck={false}
-          className="border bg-transparent px-3 py-2.5 font-mono text-[13px] outline-none"
+          className="border bg-transparent px-3 py-2.5 font-mono text-[14px] outline-none"
           style={{ borderColor: 'var(--line)', borderRadius: 2 }}
         />
       )}
@@ -230,14 +230,14 @@ function ModelRow({
       >
         <div className="flex w-full items-center gap-2">
           <span
-            className="min-w-0 flex-1 truncate text-[13px]"
+            className="min-w-0 flex-1 truncate text-[14px]"
             style={{ color: selected ? accent : 'var(--fg-base)' }}
           >
             {model.label}
           </span>
           {model.free && (
             <span
-              className="shrink-0 px-1.5 py-0.5 text-[10px]"
+              className="shrink-0 px-1.5 py-0.5 text-[12px]"
               style={{ border: `1px solid ${accent}`, color: accent, borderRadius: 2 }}
             >
               免费
@@ -245,10 +245,10 @@ function ModelRow({
           )}
         </div>
         <div className="flex w-full items-center gap-2">
-          <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-subtle">
+          <span className="min-w-0 flex-1 truncate font-mono text-[12px] text-subtle">
             {model.id}
           </span>
-          <span className="shrink-0 text-[11px] text-subtle">
+          <span className="shrink-0 text-[12px] text-subtle">
             {[formatContext(model.contextLength), model.note].filter(Boolean).join(' · ')}
           </span>
         </div>

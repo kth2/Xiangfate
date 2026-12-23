@@ -33,13 +33,13 @@ export function FirstRunGate({ children }: { children: React.ReactNode }) {
               />
               <div>
                 <p className="text-sm leading-relaxed">{p.k}</p>
-                {p.v && <p className="mt-1 text-[13px] leading-relaxed text-subtle">{p.v}</p>}
+                {p.v && <p className="mt-1 text-[14px] leading-relaxed text-subtle">{p.v}</p>}
               </div>
             </li>
           ))}
         </ul>
 
-        <button type="button" onClick={accept} className="btn-seal h-12 w-full text-[15px]">
+        <button type="button" onClick={accept} className="btn-seal h-12 w-full text-[16px]">
           {FIRST_RUN.cta}
         </button>
       </div>

@@ -145,7 +145,7 @@ export function PalmLineCorrector({
     <div className="flex flex-col gap-4">
       <div>
         <h2 className="font-title mb-2 text-lg tracking-[0.1em]">帮我确认一下掌线</h2>
-        <p className="text-[13px] leading-relaxed text-muted">
+        <p className="text-[14px] leading-relaxed text-muted">
           有 {missing.length} 条主线不太好自动辨认。下图里画出的是最像掌纹的
           {' '}{shown.length} 条候选，点一下其中一条，再选它是哪条主线。
           都不像就跳过 —— 我会如实标注为「未测到」，不会瞎猜。
@@ -162,14 +162,14 @@ export function PalmLineCorrector({
       </div>
 
       <div>
-        <p className="mb-2 text-[12px] text-subtle">这条线是：</p>
+        <p className="mb-2 text-[13px] text-subtle">这条线是：</p>
         <div className="flex flex-wrap gap-2">
           {PICKABLE.map((n) => (
             <button
               key={n}
               type="button"
               onClick={() => setTarget(n)}
-              className="border px-3 py-2 text-[13px] transition-colors"
+              className="border px-3 py-2 text-[14px] transition-colors"
               style={{
                 borderColor: n === target ? accent : 'var(--line)',
                 color: assigned[n] !== undefined ? accent : n === target ? 'var(--fg-base)' : 'var(--fg-subtle)',
@@ -187,16 +187,16 @@ export function PalmLineCorrector({
         type="button"
         onClick={assign}
         disabled={selected === null}
-        className="btn-outline h-11 w-full text-[14px] disabled:opacity-40"
+        className="btn-outline h-11 w-full text-[15px] disabled:opacity-40"
       >
         {selected === null ? '先在图上点一条线' : `确认这条是${target}`}
       </button>
 
-      <button type="button" onClick={finish} className="btn-seal h-12 w-full text-[15px]">
+      <button type="button" onClick={finish} className="btn-seal h-12 w-full text-[16px]">
         {Object.keys(assigned).length ? '完成校正' : '跳过，直接出报告'}
       </button>
 
-      <p className="text-center text-[11px] text-subtle">
+      <p className="text-center text-[12px] text-subtle">
         跳过不影响出报告，只是这几条线不会被解读
       </p>
     </div>

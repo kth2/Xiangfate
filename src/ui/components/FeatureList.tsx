@@ -23,9 +23,9 @@ export function FeatureList({
   unavailable: UnavailableItem[]
   accent: string
 }) {
-  // 默认展开：这一栏才是本应用真正在做的事 —— 按传统相法逐项给出的解读。
-  // 收起来之后用户只看得到 AI 那段文字，会以为 App 什么也没算
-  const [open, setOpen] = useState(true)
+  // 默认收起：六十多项全摊开有八屏多高。它现在单独住在「依据」页，
+  // 上面已有组合与断语，不会再让人以为 App 什么也没算
+  const [open, setOpen] = useState(false)
 
   const grouped = useMemo(() => {
     const g = new Map<string, FeatureItem[]>()
@@ -42,30 +42,31 @@ export function FeatureList({
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
+        aria-expanded={open}
         className="flex w-full items-center justify-between p-4 text-left"
       >
         <div>
           <h2 className="font-title text-sm tracking-[0.2em]">实测特征与相理</h2>
-          <p className="mt-1 text-[11px] text-subtle">
+          <p className="mt-1 text-[12px] text-subtle">
             测得 {features.length} 项，未观测 {unavailable.length} 项 · 释义出自传统相法
           </p>
         </div>
-        <span className="font-title text-[13px] text-muted">{open ? '收起' : '展开'}</span>
+        <span className="font-title text-[14px] text-muted">{open ? '收起' : '展开'}</span>
       </button>
 
       {open && (
         <div className="border-t px-4 pt-4 pb-5" style={{ borderColor: 'var(--line)' }}>
           {grouped.map(([category, items]) => (
             <div key={category} className="mb-5 last:mb-0">
-              <p className="mb-2 text-[11px] tracking-[0.2em] text-subtle">{category}</p>
+              <p className="mb-2 text-[12px] tracking-[0.2em] text-subtle">{category}</p>
               <ul className="flex flex-col gap-3">
                 {items.map((f) => (
                   <li key={f.id}>
                     <div className="flex items-baseline gap-2">
-                      <span className="font-title text-[14px]" style={{ color: accent }}>
+                      <span className="font-title text-[15px]" style={{ color: accent }}>
                         {f.label}
                       </span>
-                      <span className="text-[11px] text-subtle">
+                      <span className="text-[12px] text-subtle">
                         {STATUS_LABEL[f.status]}
                         {f.band !== 'categorical' && ` · ${BAND_LABEL[f.band]}`}
                         {' · '}
@@ -76,15 +77,15 @@ export function FeatureList({
                         之前这里只渲染了 evidence（一串数字），meaning 白算了，
                         用户看到的就只有测量值，没有任何「所以呢」 */}
                     {f.meaning && (
-                      <p className="mt-1 text-[12.5px] leading-relaxed">
+                      <p className="mt-1 text-[14px] leading-relaxed">
                         {f.meaning}
                         {f.source && (
-                          <span className="ml-1.5 text-[11px] text-subtle">《{f.source}》</span>
+                          <span className="ml-1.5 text-[12px] text-subtle">《{f.source}》</span>
                         )}
                       </p>
                     )}
                     {/* 实测依据放在后面，字号更小 —— 想核对的人才需要看数字 */}
-                    <p className="mt-1 text-[11px] leading-relaxed text-subtle">实测：{f.evidence}</p>
+                    <p className="mt-1 text-[12px] leading-relaxed text-subtle">实测：{f.evidence}</p>
                   </li>
                 ))}
               </ul>
@@ -96,18 +97,18 @@ export function FeatureList({
               className="mt-6 border-t pt-4"
               style={{ borderColor: 'var(--line)' }}
             >
-              <p className="mb-1 text-[11px] tracking-[0.2em] text-subtle">未观测</p>
-              <p className="mb-3 text-[11px] leading-relaxed text-subtle">
+              <p className="mb-1 text-[12px] tracking-[0.2em] text-subtle">未观测</p>
+              <p className="mb-3 text-[12px] leading-relaxed text-subtle">
                 以下项目本次拿不到数据。报告里不会对它们下任何判断。
               </p>
               <ul className="flex flex-col gap-2">
                 {unavailable.map((u) => (
                   <li key={u.id}>
-                    <span className="text-[13px] text-muted">{u.label}</span>
-                    <span className="ml-2 text-[11px] text-subtle">
+                    <span className="text-[14px] text-muted">{u.label}</span>
+                    <span className="ml-2 text-[12px] text-subtle">
                       {REASON_LABEL[u.reason]}
                     </span>
-                    <p className="mt-0.5 text-[11px] leading-relaxed text-subtle">{u.detail}</p>
+                    <p className="mt-0.5 text-[12px] leading-relaxed text-subtle">{u.detail}</p>
                   </li>
                 ))}
               </ul>

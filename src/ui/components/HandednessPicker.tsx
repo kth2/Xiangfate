@@ -38,7 +38,7 @@ export function HandednessPicker({
   return (
     <section className="card p-4">
       <h2 className="font-title mb-1 text-sm tracking-[0.2em]">哪只手是惯用手</h2>
-      <p className="mb-3 text-[11px] leading-relaxed text-subtle">
+      <p className="mb-3 text-[12px] leading-relaxed text-subtle">
         相法以行事之手论后天、另一手论先天。左撇子的行事之手是左手，
         所以这一问不能靠拍摄顺序猜。不答也能出报告，只是先天／后天的对照会标为暂缺。
       </p>
@@ -59,8 +59,8 @@ export function HandednessPicker({
                 borderRadius: 2,
               }}
             >
-              <span className="text-[13px]">{o.label}</span>
-              <span className="mt-0.5 text-[10px] text-subtle">{o.hint}</span>
+              <span className="text-[14px]">{o.label}</span>
+              <span className="mt-0.5 text-[12px] text-subtle">{o.hint}</span>
             </button>
           )
         })}

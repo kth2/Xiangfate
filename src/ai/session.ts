@@ -46,6 +46,14 @@ export interface StreamEvent {
   regenerating?: string[]
 }
 
+/**
+ * 输出上限。新一代模型会把「思考」也算进这个额度，
+ * 2048 会让一份 1500 字的报告写到一半就断，而且不报错。
+ * 这只是上限，不是目标长度 —— 长度由 prompt 与 guard 管。
+ */
+const REPORT_MAX_TOKENS = 8192
+const FOLLOWUP_MAX_TOKENS = 4096
+
 /** 从第 4 轮起把首份报告压成摘要，控制上下文 */
 const SUMMARIZE_AFTER_TURN = 3
 
@@ -120,7 +128,7 @@ export class AnalysisSession {
     let raw = ''
     for await (const d of this.provider.stream(base, {
       temperature: 0.7,
-      maxOutputTokens: 2048,
+      maxOutputTokens: REPORT_MAX_TOKENS,
       signal,
     })) {
       raw += d
@@ -143,10 +151,13 @@ export class AnalysisSession {
       let raw2 = ''
       for await (const d of this.provider.stream(retry, {
         temperature: 0.6,
-        maxOutputTokens: 2048,
+        maxOutputTokens: REPORT_MAX_TOKENS,
         signal,
       })) {
         raw2 += d
+        // 重写的正文不预览，但得让界面知道还活着 ——
+        // 否则 60 秒的停顿看门狗会把一次正常的重写当成卡死掐掉
+        yield {}
       }
       // 第二次不再给机会：残留的问题句直接删
       result = finalizeReport(raw2, this.envelope.unavailable, outline.sections)
@@ -177,7 +188,7 @@ export class AnalysisSession {
     let raw = ''
     for await (const d of this.provider.stream(msgs, {
       temperature: 0.5,
-      maxOutputTokens: 1024,
+      maxOutputTokens: FOLLOWUP_MAX_TOKENS,
       signal,
     })) {
       raw += d

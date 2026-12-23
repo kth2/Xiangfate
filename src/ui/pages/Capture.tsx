@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 import { getTypeSpec, isAnalysisType, type ShotSpec } from '@/core/registry'
-import { captureVideoBurst, loadImageFile, renderAffineImageData } from '@/core/image'
+import { captureVideoBurst, loadImageFile, renderAffineImageData, toImageData } from '@/core/image'
+import { checkPhoto, type PhotoCheck } from '@/core/photoCheck'
 import {
   cameraErrorMessage,
   cameraUnavailableReason,
@@ -46,7 +47,9 @@ import type {
   ShouxiangDerived,
 } from '@/core/types'
 import { useAnalysis } from '@/store/analysis.store'
+import { useSettings } from '@/store/settings.store'
 import { CAPTURE_PRIVACY } from '@/copy/disclaimer.zh-CN'
+import { FOCUS_HINT, FOCUS_OPTIONS } from '@/copy/focus.zh-CN'
 import { HAND_CONNECTIONS, LandmarkOverlay, POSE_CONNECTIONS } from '../components/LandmarkOverlay'
 import { PalmLineCorrector } from '../components/PalmLineCorrector'
 import { BodySurvey } from '../components/BodySurvey'
@@ -105,6 +108,9 @@ function buildPalmView(shot: HandShot, a: PalmAnalysis) {
   return { view, frame, image: renderAffineImageData(shot.bitmap, view) }
 }
 
+/** 自拍倒计时的可选秒数 */
+const TIMERS = [0, 3, 10] as const
+
 /** 全为中和的掌丘档位 —— buildPalmMarks 只收偏离中和的，因此等于「一个丘都不标」 */
 const NO_MOUNTS = Object.fromEntries(
   (Object.keys(MOUNTS) as MountName[]).map((k) => [k, 'balanced' as MountBand]),
@@ -138,6 +144,12 @@ export function Capture() {
   const [canFlip, setCanFlip] = useState(false)
   /** 换了流就 +1，effect 靠它重新接线；不用 facing 当依赖，免得和「同朝向重开」耦合 */
   const [streamKey, setStreamKey] = useState(0)
+  const [check, setCheck] = useState<PhotoCheck | null>(null)
+  /** 体照得架好手机再退回去站好，没有倒计时一个人根本拍不了 */
+  const [timer, setTimer] = useState<number>(spec?.type === 'tixiang' ? 10 : 0)
+  const [countdown, setCountdown] = useState<number | null>(null)
+  const focus = useSettings((s) => s.defaultFocusTopics)
+  const setFocus = useSettings((s) => s.setDefaultFocusTopics)
   const [palm, setPalm] = useState<PalmAnalysis | null>(null)
   const [palmView, setPalmView] = useState<ReturnType<typeof buildPalmView> | null>(null)
   const [palmMissing, setPalmMissing] = useState<PalmLineName[]>([])
@@ -151,7 +163,10 @@ export function Capture() {
   const currentShot: ShotSpec | undefined = spec?.shots[shotIndex]
 
   useEffect(() => {
-    if (spec) start(spec.type)
+    if (spec) {
+      start(spec.type)
+      setSubject({ focusTopics: focus })
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [spec?.type])
 
@@ -160,6 +175,7 @@ export function Capture() {
     streamRef.current = null
     setCameraOn(false)
     setCameraReady(false)
+    setCountdown(null)
   }, [])
 
   // 离开页面时释放所有位图 —— 它们绝不进入任何持久化
@@ -220,6 +236,19 @@ export function Capture() {
       v.srcObject = null
     }
   }, [cameraOn, streamKey, stopCamera])
+
+  // 倒计时走完自动按快门。onShutter 每次渲染都是新的，用 ref 取最新那个
+  const shutterRef = useRef<() => void>(() => {})
+  useEffect(() => {
+    if (countdown === null) return
+    if (countdown === 0) {
+      setCountdown(null)
+      shutterRef.current()
+      return
+    }
+    const t = setTimeout(() => setCountdown(countdown - 1), 1000)
+    return () => clearTimeout(t)
+  }, [countdown])
 
   if (!spec) {
     return (
@@ -319,6 +348,15 @@ export function Capture() {
         { kind: shot.kind, detection: res, bitmap, previewUrl, extraDetections },
       ]
       setResult(res)
+      setCheck(
+        checkPhoto({
+          kind: shot.kind,
+          img: toImageData(bitmap),
+          landmarks: res.landmarks,
+          pose: res.transformMatrix ? eulerFromMatrix(res.transformMatrix) : null,
+          blendshapes: res.blendshapes,
+        }),
+      )
       setStage('result')
     } catch (e) {
       bitmap.close()
@@ -358,6 +396,14 @@ export function Capture() {
     } catch (err) {
       setError(err instanceof Error ? err.message : '拍摄失败')
     }
+  }
+
+  shutterRef.current = () => void onShutter()
+
+  function toggleFocus(value: string) {
+    const next = focus.includes(value) ? focus.filter((v) => v !== value) : [...focus, value]
+    setFocus(next)
+    setSubject({ focusTopics: next })
   }
 
   function nextShot() {
@@ -562,12 +608,12 @@ export function Capture() {
         <p className="mb-6 text-sm leading-loose text-muted">{spec.caveat}</p>
 
         <div className="card p-4">
-          <p className="mb-3 text-[13px]">
+          <p className="mb-3 text-[14px]">
             需要 {spec.shots.filter((s) => s.required).length} 张照片
           </p>
           <ul className="flex flex-col gap-2">
             {spec.shots.map((s) => (
-              <li key={s.kind} className="flex items-center gap-2 text-[13px] text-muted">
+              <li key={s.kind} className="flex items-center gap-2 text-[14px] text-muted">
                 <span aria-hidden className="h-1 w-1 rounded-full" style={{ background: spec.accent }} />
                 {s.title}
                 {!s.required && <span className="text-subtle">（可选）</span>}
@@ -579,7 +625,7 @@ export function Capture() {
         <button
           type="button"
           onClick={() => setStage('pick')}
-          className="btn-seal mt-auto h-12 w-full text-[15px]"
+          className="btn-seal mt-auto h-12 w-full text-[16px]"
         >
           明白了，开始拍
         </button>
@@ -637,14 +683,32 @@ export function Capture() {
           <LandmarkOverlay points={points} detector={currentShot!.detector} connections={connections} />
         </div>
 
-        <div className="card mb-5 p-4">
-          <p className="mb-3 flex items-center gap-2 text-[13px]">
-            <span aria-hidden style={{ color: spec.accent }}>
-              ✓
-            </span>
-            识别到 {result.landmarks.length} 个关键点
-          </p>
-          <dl className="flex flex-col gap-1.5 text-[12px] text-subtle">
+        {check && (
+          <div
+            className="card mb-4 p-4"
+            style={{ borderColor: check.level === 'good' ? 'var(--line)' : 'var(--line-strong)' }}
+          >
+            <p
+              className="text-[16px]"
+              style={{ color: check.level === 'poor' ? 'var(--tone-ji)' : 'var(--fg-base)' }}
+            >
+              {check.title}
+            </p>
+            {check.issues.length > 0 && (
+              <ul className="mt-2 flex flex-col gap-1.5 text-[14px] leading-relaxed text-muted">
+                {check.issues.map((i) => (
+                  <li key={i}>{i}</li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
+
+        <details className="mb-5">
+          <summary className="cursor-pointer py-1 text-[13px] text-subtle">
+            识别细节（{result.landmarks.length} 个关键点）
+          </summary>
+          <dl className="flex flex-col gap-1.5 text-[13px] text-subtle">
             {pose && (
               <Row k="头部姿态" v={`偏转 ${pose.yaw}° · 俯仰 ${pose.pitch}° · 侧倾 ${pose.roll}°`} />
             )}
@@ -657,11 +721,11 @@ export function Capture() {
             {result.worldLandmarks && <Row k="世界坐标" v="已获取（米制，与拍摄距离无关）" />}
             <Row k="检测置信度" v={`${Math.round(result.detectorScore * 100)}%`} />
           </dl>
-        </div>
+        </details>
 
         {error && (
           <p
-            className="mb-5 border-l-2 py-2 pl-3 text-[13px] leading-relaxed"
+            className="mb-5 border-l-2 py-2 pl-3 text-[14px] leading-relaxed"
             style={{ borderColor: 'var(--color-cinnabar-500)' }}
           >
             {error}
@@ -669,11 +733,20 @@ export function Capture() {
         )}
 
         <div className="mt-auto flex gap-3">
-          <button type="button" onClick={retake} className="btn-outline h-12 flex-1 text-[15px]">
+          {/* 建议重拍时，把「重拍」放成主按钮；仍然可以照用，不拦人 */}
+          <button
+            type="button"
+            onClick={retake}
+            className={`h-12 text-[16px] ${check?.level === 'poor' ? 'btn-seal flex-[2]' : 'btn-outline flex-1'}`}
+          >
             重拍
           </button>
-          <button type="button" onClick={nextShot} className="btn-seal h-12 flex-[2] text-[15px]">
-            {isLast ? '出报告' : '下一张'}
+          <button
+            type="button"
+            onClick={nextShot}
+            className={`h-12 text-[16px] ${check?.level === 'poor' ? 'btn-outline flex-1' : 'btn-seal flex-[2]'}`}
+          >
+            {check?.level === 'poor' ? '仍然用它' : isLast ? '看结果' : '下一张'}
           </button>
         </div>
 
@@ -681,7 +754,7 @@ export function Capture() {
           <button
             type="button"
             onClick={() => void finish()}
-            className="mt-3 py-2 text-center text-[13px] text-subtle"
+            className="mt-3 py-2 text-center text-[14px] text-subtle"
           >
             跳过剩下的，直接出报告
           </button>
@@ -715,7 +788,7 @@ export function Capture() {
           />
         </div>
         <p className="font-title text-sm tracking-[0.25em]">{phaseLabel}</p>
-        <p className="text-center text-[12px] leading-relaxed text-subtle">
+        <p className="text-center text-[13px] leading-relaxed text-subtle">
           {progress?.phase === 'model'
             ? `模型约 ${formatMb(totalBytes([currentShot!.detector]))}，只需下载一次`
             : progress?.phase === 'palm'
@@ -736,6 +809,8 @@ export function Capture() {
       />
       <div className="rule-gold my-6" />
 
+      {!cameraOn && (
+      <>
       <h2 className="font-title mb-4 text-lg tracking-[0.1em]">{currentShot!.title}</h2>
 
       {/* 惯用手：只有手相要问，且在第一张之前问 —— 它决定哪只手论后天 */}
@@ -751,7 +826,7 @@ export function Capture() {
 
       <ul className="mb-6 flex flex-col gap-2.5">
         {currentShot!.tips.map((t) => (
-          <li key={t} className="flex gap-2.5 text-[13px] leading-relaxed text-muted">
+          <li key={t} className="flex gap-2.5 text-[14px] leading-relaxed text-muted">
             <span
               aria-hidden
               className="mt-[0.5rem] h-1 w-1 shrink-0 rounded-full"
@@ -762,8 +837,30 @@ export function Capture() {
         ))}
       </ul>
 
+      {shotIndex === 0 && (
+        <fieldset className="mb-6">
+          <legend className="text-[15px]">最想看什么？</legend>
+          <p className="mt-1 mb-3 text-[13px] leading-relaxed text-subtle">{FOCUS_HINT}</p>
+          <div className="flex flex-wrap gap-2">
+            {FOCUS_OPTIONS.map((o) => (
+              <button
+                key={o.value}
+                type="button"
+                aria-pressed={focus.includes(o.value)}
+                onClick={() => toggleFocus(o.value)}
+                className="chip"
+              >
+                {o.label}
+              </button>
+            ))}
+          </div>
+        </fieldset>
+      )}
+      </>
+      )}
+
       {cameraOn && (
-        <div className="card relative mb-5 overflow-hidden">
+        <div className="card relative mb-4 overflow-hidden">
           <video
             ref={videoRef}
             playsInline
@@ -772,12 +869,28 @@ export function Capture() {
             /* 镜像只作用于取景。drawImage 不受 CSS 变换影响，拍下来的仍是未镜像的原图 */
             style={{ transform: mirrorFor(facing) }}
           />
-          {canFlip && (
+          {currentShot!.kind === 'front' && (
+            <span
+              aria-hidden
+              className="pointer-events-none absolute top-1/2 left-1/2 h-[78%] -translate-x-1/2 -translate-y-1/2 rounded-[50%] border-2 border-dashed border-white/70"
+              style={{ aspectRatio: '3 / 4' }}
+            />
+          )}
+          {countdown !== null && (
+            <span
+              role="timer"
+              className="font-title pointer-events-none absolute inset-0 flex items-center justify-center text-[96px] text-white"
+              style={{ textShadow: '0 2px 16px rgb(0 0 0 / 0.7)' }}
+            >
+              {countdown}
+            </span>
+          )}
+          {canFlip && countdown === null && (
             <button
               type="button"
               onClick={() => void flipCamera()}
               aria-label={facing === 'user' ? '切换到后置摄像头' : '切换到前置摄像头'}
-              className="absolute top-3 right-3 flex h-10 items-center gap-1.5 rounded-full px-3.5 text-[12px] backdrop-blur-sm"
+              className="absolute top-3 right-3 flex h-10 items-center gap-1.5 rounded-full px-3.5 text-[13px] backdrop-blur-sm"
               style={{ background: 'rgba(0,0,0,0.45)', color: '#fff' }}
             >
               <span aria-hidden>⇄</span>
@@ -787,46 +900,78 @@ export function Capture() {
         </div>
       )}
 
+      {cameraOn && (
+        <div className="mb-4">
+          <p className="mb-3 text-center text-[14px] leading-relaxed text-muted">
+            {currentShot!.kind === 'front' ? '把脸放进虚线里，额头和下巴都露出来' : currentShot!.tips[0]}
+          </p>
+          <div role="radiogroup" aria-label="倒计时" className="flex justify-center gap-2">
+            {TIMERS.map((t) => (
+              <button
+                key={t}
+                type="button"
+                role="radio"
+                aria-checked={timer === t}
+                disabled={countdown !== null}
+                onClick={() => setTimer(t)}
+                className="chip disabled:opacity-40"
+              >
+                {t === 0 ? '不倒计时' : `${t} 秒`}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
       {error && (
         <p
-          className="mb-5 border-l-2 py-2 pl-3 text-[13px] leading-relaxed"
-          style={{ borderColor: 'var(--color-cinnabar-500)' }}
+          role="alert"
+          className="mb-5 border-l-2 py-2 pl-3 text-[14px] leading-relaxed"
+          style={{ borderColor: 'var(--tone-ji)' }}
         >
           {error}
         </p>
       )}
 
-      <p className="mb-6 text-[12px] leading-relaxed text-subtle">{CAPTURE_PRIVACY}</p>
+      {!cameraOn && (
+        <p className="mb-6 text-[13px] leading-relaxed text-subtle">{CAPTURE_PRIVACY}</p>
+      )}
 
       <div className="mt-auto flex flex-col gap-3">
         {cameraOn ? (
           <button
             type="button"
             disabled={!cameraReady}
-            onClick={() => void onShutter()}
-            className="btn-seal h-12 w-full text-[15px] disabled:opacity-50"
+            onClick={() => {
+              if (countdown !== null) setCountdown(null)
+              else if (timer > 0) setCountdown(timer)
+              else void onShutter()
+            }}
+            className="btn-seal h-14 w-full text-[17px] disabled:opacity-50"
           >
-            {cameraReady ? '拍摄' : '相机启动中…'}
+            {!cameraReady ? '相机启动中…' : countdown !== null ? '取消倒计时' : '拍摄'}
           </button>
         ) : (
-          <button type="button" onClick={() => void openCamera()} className="btn-seal h-12 w-full text-[15px]">
+          <button type="button" onClick={() => void openCamera()} className="btn-seal h-12 w-full text-[16px]">
             打开相机
           </button>
         )}
 
+        {!cameraOn && (
         <button
           type="button"
           onClick={() => fileRef.current?.click()}
-          className="btn-outline h-12 w-full text-[15px]"
+          className="btn-outline h-12 w-full text-[16px]"
         >
           从相册选择
         </button>
+        )}
 
         {!currentShot!.required && (
           <button
             type="button"
             onClick={() => void finish()}
-            className="py-2 text-[13px] text-subtle"
+            className="py-2 text-[14px] text-subtle"
           >
             跳过这张
           </button>
@@ -842,7 +987,7 @@ export function Capture() {
       </div>
 
       {capturedRef.current.length > 0 && (
-        <p className="mt-4 text-center text-[12px] text-subtle">
+        <p className="mt-4 text-center text-[13px] text-subtle">
           已采集 {capturedRef.current.length} 张
         </p>
       )}
@@ -872,11 +1017,11 @@ function Header({
 }) {
   return (
     <div className="flex items-center justify-between">
-      <button type="button" onClick={onBack} className="font-title text-[13px] tracking-[0.1em] text-muted">
+      <button type="button" onClick={onBack} className="nav-link font-title text-[15px] text-muted">
         ← {backLabel}
       </button>
       <h1 className="font-title text-base tracking-[0.25em]">{name}</h1>
-      <span className="w-12 text-right text-[12px] text-subtle">{step ?? ''}</span>
+      <span className="w-12 text-right text-[13px] text-subtle">{step ?? ''}</span>
     </div>
   )
 }

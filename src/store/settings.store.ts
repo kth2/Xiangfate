@@ -23,7 +23,8 @@ export const PROVIDER_PRESETS: Record<
 > = {
   gemini: {
     name: 'Google Gemini',
-    defaultModel: 'gemini-2.5-flash',
+    // 2.5-flash 已于 2026-12-01 下线，官方把它的请求转到这一款
+    defaultModel: 'gemini-3.5-flash-lite',
     keyUrl: 'https://aistudio.google.com/apikey',
     note: '有免费额度，中文表现好，延迟低。推荐首选。',
     // Gemini 的模型列表接口要带 Key
@@ -100,7 +101,7 @@ export const useSettings = create<SettingsState>()(
     }),
     {
       name: 'xiangfate.settings',
-      version: 2,
+      version: 3,
       /** v1 的 config 里没有 baseUrl，补上默认值，避免老用户读到 undefined */
       migrate: (persisted, version) => {
         const s = persisted as { configs?: Record<string, Partial<ProviderConfig>> }
@@ -108,6 +109,10 @@ export const useSettings = create<SettingsState>()(
           for (const key of Object.keys(s.configs)) {
             s.configs[key] = { baseUrl: '', ...s.configs[key] } as ProviderConfig
           }
+        }
+        // 还停在旧默认模型上的，跟着官方的替代款走；用户自己另选过的不动
+        if (version < 3 && s?.configs?.gemini?.model === 'gemini-2.5-flash') {
+          s.configs.gemini.model = PROVIDER_PRESETS.gemini.defaultModel
         }
         return s as unknown as SettingsState
       },

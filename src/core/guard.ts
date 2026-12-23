@@ -258,6 +258,13 @@ function removeSection(text: string, heading: string): string {
     .join('')
 }
 
+/**
+ * 少于这么多字才算「空节」。
+ * 原来是 50 —— 一两句写得精炼的正文会被整段抹掉，换成一句「暂略」。
+ * 这里只该兜住过滤之后真的没剩下话的小节。
+ */
+const EMPTY_BELOW = 12
+
 const EMPTY_NOTE = '（本次测得的特征不足以就这一部分展开，暂略。）'
 
 function fillEmptySections(text: string): string {
@@ -268,7 +275,7 @@ function fillEmptySections(text: string): string {
       const nl = part.indexOf('\n')
       if (nl < 0) return `${part}\n\n${EMPTY_NOTE}\n`
       const body = part.slice(nl).replace(/\s/g, '')
-      return body.length < 50 ? `${part.slice(0, nl)}\n\n${EMPTY_NOTE}\n` : part
+      return body.length < EMPTY_BELOW ? `${part.slice(0, nl)}\n\n${EMPTY_NOTE}\n` : part
     })
     .join('')
 }

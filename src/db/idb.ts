@@ -14,7 +14,9 @@ export interface HistoryRecord {
   createdAt: number
   /** 结构化特征 —— 不含图像、不含坐标 */
   envelope: AnalysisEnvelope
-  /** 已过 guard 的报告正文 */
+  /** 用户自己起的名字，如「我 · 十二月」。可选，旧记录没有 */
+  label?: string
+  /** 已过 guard 的报告正文。空串 = 只有本地结果，还没生成过 AI 解读 */
   report: string
   /** 多轮追问 */
   followUps: { question: string; answer: string; at: number }[]
@@ -49,6 +51,25 @@ function db() {
 export async function saveRecord(rec: HistoryRecord): Promise<void> {
   const d = await db()
   await d.put('history', rec)
+}
+
+/** 没有才存。报告页一打开就调它，不能把已有的解读与追问盖掉 */
+export async function saveRecordIfAbsent(rec: HistoryRecord): Promise<void> {
+  const d = await db()
+  const tx = d.transaction('history', 'readwrite')
+  if (!(await tx.store.get(rec.id))) await tx.store.put(rec)
+  await tx.done
+}
+
+export async function updateRecord(
+  id: string,
+  patch: Partial<Pick<HistoryRecord, 'report' | 'label'>>,
+): Promise<void> {
+  const d = await db()
+  const tx = d.transaction('history', 'readwrite')
+  const rec = await tx.store.get(id)
+  if (rec) await tx.store.put({ ...rec, ...patch })
+  await tx.done
 }
 
 export async function listRecords(type?: AnalysisType): Promise<HistoryRecord[]> {
