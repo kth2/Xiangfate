@@ -12,7 +12,8 @@ import { CANVAS } from '../landmarks'
 import { HAND_RULES, judgeHand } from '../master'
 import { computeHandMetrics } from '../metrics'
 import { palmTraits } from '../palmlines'
-import { pickPrimaryIndex } from '../pipeline'
+import { EXTRAS } from '../extras'
+import { pickPrimaryIndex, saidOf } from '../pipeline'
 import { acceptedLines, dragLine, proposePalmReview, type PalmReview } from '../review'
 import { applyHandRules, type HandRuleInput } from '../rules'
 import { T } from '../thresholds'
@@ -86,11 +87,18 @@ function review(patch: Partial<PalmReview> = {}, dy: Partial<Record<MainLine, nu
   return { ...proposePalmReview(lines, 'right'), ...patch }
 }
 
+/** 其他掌纹全说有 */
+function allLines(patch: Partial<PalmReview> = {}, dy: Partial<Record<MainLine, number>> = {}): PalmReview {
+  const r = review(patch, dy)
+  for (const e of Object.values(r.extras)) e.on = true
+  return r
+}
+
 const BASE = { palmAspect: 0.63, fingerPalmRatio: 0.85, pinkyReach: -0.14, tilt: 4 }
 
 function rules(r: PalmReview, patch: Partial<HandRuleInput> = {}) {
   return applyHandRules({
-    m: BASE, lines: acceptedLines(r), said: r, qualityFactor: 1, detectorScore: 0.98,
+    m: BASE, lines: acceptedLines(r), said: saidOf(r), qualityFactor: 1, detectorScore: 0.98,
     dominantHand: null, handsCaptured: [r.side], ...patch,
   })
 }
@@ -143,6 +151,31 @@ describe('核对', () => {
   })
 })
 
+describe('其他掌纹', () => {
+  it('画上命运线，描得到，但没点「有」就不算', () => {
+    const e = EXTRAS.find((x) => x.id === 'fate')!
+    const fate = smooth(e.path.map((p) => ({ x: p.x * W, y: p.y * H })))
+    const t = tracePalm(skin([px('生命线'), px('智慧线'), px('感情线'), fate]))
+    const got = t.extras.find((x) => x.id === 'fate')!
+    expect(got.clarity).toBeGreaterThan(T.extra)
+    const r = proposePalmReview(t.lines, 'right', t.extras)
+    expect(labels(rules(r))).not.toContain('命运线可见')
+    r.extras.fate.on = true
+    expect(labels(rules(r))).toContain('命运线可见')
+  })
+
+  it('没有别的纹时，一条都不说像', () => {
+    const t = tracePalm(skin([px('生命线'), px('智慧线'), px('感情线')]))
+    expect(t.extras.filter((e) => e.clarity >= T.extra).map((e) => e.id)).toEqual([])
+  })
+
+  it('健康线说清楚不是诊断；没点的说一声没有很平常', () => {
+    const f = rules(allLines()).features.find((x) => x.id === 'hand.said.health')!
+    expect(f.meaning).toMatch(/不是诊断/)
+    expect(rules(review()).unavailable.find((u) => u.id === 'hand.line.fine')!.label).toContain('太阳线')
+  })
+})
+
 describe('判线', () => {
   it('手掌斜着拍，不讲手型和小指，并说怎么重拍', () => {
     const out = rules(review(), { m: { ...BASE, tilt: 20 } })
@@ -158,16 +191,16 @@ describe('判线', () => {
     expect(b.palmAspect).toBeCloseTo(a.palmAspect, 6)
   })
 
-  it('不谈掌丘、细纹，也不把生命线说成寿命', () => {
-    const all = JSON.stringify([rules(review()).features, rules(review({ fate: true, apart: true })).features])
-    expect(all).not.toMatch(/丘|太阳线|婚姻线|长寿|短命|寿数/)
+  it('不谈掌丘，不断寿命与病名', () => {
+    const all = JSON.stringify([rules(review()).features, rules(allLines({ apart: true })).features])
+    expect(all).not.toMatch(/丘|长寿|短命|寿数|肝|胃|肠|心脏|癌/)
   })
 
   it('每个说得出的 label 都有白话', () => {
     const shapes = [0.5, 0.63, 0.8].flatMap((palmAspect) => [0.7, 0.85, 1].map((fingerPalmRatio) => ({ palmAspect, fingerPalmRatio })))
     const seen = [
       ...shapes.flatMap((s, i) => rules(review(), { m: { ...BASE, ...s, pinkyReach: [-0.4, -0.14, 0.1][i % 3] } }).features),
-      ...[-0.09, -0.05, 0, 0.05, 0.09].flatMap((d) => rules(review({ fate: true, apart: true }, { 生命线: d, 智慧线: d, 感情线: d })).features),
+      ...[-0.09, -0.05, 0, 0.05, 0.09].flatMap((d) => rules(allLines({ apart: true }, { 生命线: d, 智慧线: d, 感情线: d })).features),
       ...[-0.05, 0.05].flatMap((d) => rules(review({}, { 智慧线: d, 感情线: -d })).features),
       ...rules(review({ simian: true })).features,
     ]
@@ -181,7 +214,7 @@ describe('判线', () => {
 describe('直断', () => {
   it('规则表里的每个 label 都是规则层说得出的', () => {
     const known = new Set([
-      '断掌', '命运线可见', '两线分开', '掌心逼仄', '掌心匀称', '掌心开阔', '生命线短', '生命线适中', '生命线长',
+      ...EXTRAS.map((e) => e.label), '断掌', '两线分开', '掌心逼仄', '掌心匀称', '掌心开阔', '生命线短', '生命线适中', '生命线长',
       '智慧线平直', '智慧线微斜', '智慧线下斜', '智慧线短', '智慧线长', '感情线上扬', '感情线适中', '感情线平直',
       '小指短', '小指适中', '小指长', '掌厚指短', '方形手', '掌窄指长', '窄长手', '指长掌匀', '指短掌匀', '手型匀称',
     ])
@@ -208,7 +241,7 @@ describe('直断', () => {
 describe('左右手与合看', () => {
   it('答了惯用手才分先天后天', () => {
     expect(pickPrimaryIndex([{ side: 'right' }, { side: 'left' }], 'left')).toBe(1)
-    const other = { lines: acceptedLines(review({}, { 感情线: -0.05 })), said: review() }
+    const other = { lines: acceptedLines(review({}, { 感情线: -0.05 })), said: saidOf(review()) }
     const both: Partial<HandRuleInput> = { other, handsCaptured: ['right', 'left'] }
     const flat = review({}, { 感情线: 0.06 })
     expect(rules(flat, both).derived.handContrast).toBeNull()
@@ -216,12 +249,12 @@ describe('左右手与合看', () => {
     expect(c.innateSide).toBe('left')
     expect(c.items.find((i) => i.topic === '感情线走势')).toMatchObject({ innate: '感情线上扬', acquired: '感情线平直', notable: true })
     // 一模一样的两只手，不该硬说有差别
-    const same = rules(flat, { ...both, other: { lines: acceptedLines(flat), said: flat }, dominantHand: 'right' })
+    const same = rules(flat, { ...both, other: { lines: acceptedLines(flat), said: saidOf(flat) }, dominantHand: 'right' })
     expect(same.derived.handContrast!.items.some((i) => i.notable)).toBe(false)
   })
 
   it('两张都这么说的才留，亲口说的一次就算', () => {
-    const a = env(review({ fate: true }), {}, 1)
+    const a = env(allLines(), {}, 1)
     const b = env(review({}, { 感情线: 0.06 }), {}, 2)
     const m = combinePhotos([a, b])
     expect(m.capture.photos).toBe(2)
@@ -233,7 +266,7 @@ describe('左右手与合看', () => {
   })
 
   it('合看撤下的项，左右手对照里也撤下', () => {
-    const other = { lines: acceptedLines(review({}, { 感情线: -0.06 })), said: review() }
+    const other = { lines: acceptedLines(review({}, { 感情线: -0.06 })), said: saidOf(review()) }
     const a = env(review({}, { 感情线: 0.06 }), { other, dominantHand: 'right', handsCaptured: ['right', 'left'] }, 1)
     const topics = (e: AnalysisEnvelope) => (e.derived as ShouxiangDerived).handContrast!.items.map((i) => i.topic)
     expect(topics(a)).toContain('感情线走势')

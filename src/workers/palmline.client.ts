@@ -6,16 +6,19 @@
  * 出过的错：Worker 加载失败后还留着那个死的，之后每次都干等到超时。
  */
 
-import { tracePalm, type TracedLine } from '@/modules/shouxiang/trace'
+import { inkOf, tracePalm, type TracedExtra, type TracedLine } from '@/modules/shouxiang/trace'
 import type { PalmLineError, PalmLineResponse } from './palmline.worker'
 
 interface Traced {
   lines: TracedLine[]
+  extras: TracedExtra[]
+  /** 显影：每个像素有多像掌纹，0–255 */
+  ink: Uint8Array
   ms: number
 }
 
 /** 正常一两秒内就好；到这个时候还没回，多半是回不来了 */
-const TIMEOUT_MS = 8000
+const TIMEOUT_MS = 12000
 
 let worker: Worker | null = null
 let nextId = 1
@@ -28,7 +31,7 @@ function getWorker(): Worker {
       const p = pending.get(e.data.id)
       if (!p) return
       pending.delete(e.data.id)
-      if (e.data.ok) p.resolve({ lines: e.data.lines, ms: e.data.ms })
+      if (e.data.ok) p.resolve(e.data)
       else p.reject(new Error(e.data.error))
     }
     worker.onerror = () => drop('掌纹线程出错')
@@ -68,7 +71,7 @@ export async function extractPalmLines(image: ImageData): Promise<Traced> {
     return await inWorker(image)
   } catch {
     const t0 = performance.now()
-    const { lines } = tracePalm(image)
-    return { lines, ms: Math.round(performance.now() - t0) }
+    const t = tracePalm(image)
+    return { lines: t.lines, extras: t.extras, ink: inkOf(t.response), ms: Math.round(performance.now() - t0) }
   }
 }

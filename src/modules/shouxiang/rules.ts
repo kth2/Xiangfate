@@ -6,7 +6,8 @@
  * 2026-12 重做。撤掉的几样与原因：
  *   · 七大掌丘 —— 原来拿明暗当饱满，换盏灯就变
  *   · 线的深浅、断续、分叉 —— 照片上主要是光线与噪点
- *   · 太阳线、婚姻线 —— 太细，手机照片分不出是纹还是皮肤纹理
+ *
+ * 主线以外的纹（extras.ts）：程序描出来给人看，有没有由人说了算。
  *   · 拇指长短、食指与无名指之比 —— 手指张开的角度一变就变
  */
 
@@ -32,6 +33,7 @@ import type {
   UnavailableItem,
 } from '@/core/types'
 import type { MountKey } from './landmarks'
+import { EXTRAS } from './extras'
 import type { HandMetrics } from './metrics'
 import { palmTraits, type PalmLines, type PalmTraits } from './palmlines'
 import { T } from './thresholds'
@@ -39,8 +41,9 @@ import { MAIN_LINES } from './trace'
 
 export interface HandSaid {
   simian: boolean
-  fate: boolean
   apart: boolean
+  /** 主线以外、用户说有的纹（extras.ts 的 id） */
+  extras: string[]
 }
 
 export interface HandRuleInput {
@@ -184,23 +187,30 @@ export function applyHandRules(input: HandRuleInput): HandRuleOutput {
   }
 
   /* ---- 人亲眼看的 ---- */
-  const tell = (id: string, label: string, evidence: string, meaning: string, source: Classic) =>
+  const tell = (id: string, label: string, evidence: string, meaning: string, source: Classic | null) =>
     push(id, '掌线', label, 'categorical', label, 'self_reported', 0.8, evidence, meaning, source)
   if (said.simian) {
     tell('hand.said.simian', '断掌', '你核对时说，智慧线和感情线连成一条横线', '性烈执着，认定了就一条路走到底，成也大败也大', '神相全编')
   }
-  if (said.fate) {
-    tell('hand.said.fate', '命运线可见', '你核对时说，掌心有一条竖纹往中指走', '有主心骨，认准一行能走远，靠自己立业', '神相全编')
-  }
   if (said.apart && !said.simian) {
     tell('hand.said.apart', '两线分开', '你核对时说，生命线和智慧线起点不相连', '胆子大，独立早，不听劝，做了再说', '水镜神相')
+  }
+
+  for (const e of EXTRAS) {
+    if (said.extras.includes(e.id)) tell(`hand.said.${e.id}`, e.label, `你核对时说，看得到${e.name}（${e.where}）`, e.meaning, e.source)
+  }
+  const none = EXTRAS.filter((e) => !said.extras.includes(e.id)).map((e) => e.name)
+  if (none.length) {
+    unavailable.push({
+      id: 'hand.line.fine', label: none.join('、'), reason: 'out_of_scope',
+      detail: '核对时没有点「有」，所以不讲。没有这些纹很平常，不算缺',
+    })
   }
 
   /* ---- 照片给不了的 ---- */
   unavailable.push(
     { id: 'hand.mount', label: '掌丘厚薄', reason: 'out_of_scope', detail: '厚薄要用手摸，照片上看到的明暗多半是光线' },
     { id: 'hand.moisture', label: '干湿软硬', reason: 'out_of_scope', detail: '要用手摸，照片判断不了' },
-    { id: 'hand.line.fine', label: '太阳线、婚姻线等细纹', reason: 'out_of_scope', detail: '太细，手机照片分不清是纹还是皮肤' },
   )
   if (input.handsCaptured.length < 2) {
     unavailable.push({ id: 'hand.comparison', label: '左右手对照', reason: 'not_captured', detail: '这次只拍了一只手' })
@@ -211,7 +221,7 @@ export function applyHandRules(input: HandRuleInput): HandRuleOutput {
   const lineDetection = {} as ShouxiangDerived['lineDetection']
   for (const name of ALL_LINES) {
     const L = lines.get(name)
-    const told = name === '命运线' && said.fate
+    const told = EXTRAS.some((e) => e.line === name && said.extras.includes(e.id))
     ;(lineDetection as Record<string, unknown>)[name] = {
       detected: Boolean(L) || told,
       matchScore: L ? L.clarity : 0,

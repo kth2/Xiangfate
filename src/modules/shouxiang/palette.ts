@@ -32,10 +32,25 @@ export const LINE_COLORS: Record<PalmLineName, string> = {
   婚姻线: '#640abf',
 }
 
+/** 主线以外的纹。同时画出来的不多，只求看得出不是主线 */
+export const EXTRA_COLORS: Record<string, string> = {
+  命运线: LINE_COLORS.命运线,
+  太阳线: LINE_COLORS.太阳线,
+  婚姻线: LINE_COLORS.婚姻线,
+  子女线: '#8a3ffc',
+  健康线: '#8c1d5b',
+  贵人线: '#0b6e6e',
+  金星带: '#b0217e',
+  旅行线: '#3b5b92',
+  神秘十字: '#5a3e9b',
+  木星环: '#7a4b12',
+  手腕线: '#4d5358',
+}
+
 /** 掌丘是面不是线，统一用中性墨色，不跟六条线抢色相 */
 export const MOUNT_COLOR = '#343a40'
 
 export function colorOf(name: string, kind: 'line' | 'mount'): string {
   if (kind === 'mount') return MOUNT_COLOR
-  return LINE_COLORS[name as PalmLineName] ?? MOUNT_COLOR
+  return LINE_COLORS[name as PalmLineName] ?? EXTRA_COLORS[name] ?? MOUNT_COLOR
 }

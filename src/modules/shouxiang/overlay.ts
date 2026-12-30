@@ -47,6 +47,8 @@ const ALONG = [0.5, 0.38, 0.62, 0.28, 0.72, 0.2, 0.8]
 export function buildPalmMarks(
   lines: Map<PalmLineName, LineMeasure>,
   mountProfile: Record<MountName, MountBand>,
+  /** 主线以外、用户说有的纹 */
+  extras: { name: string; id: string; points: P2[] }[] = [],
 ): PalmMark[] {
   const marks: PalmMark[] = []
   const placed: P2[] = []
@@ -81,6 +83,13 @@ export function buildPalmMarks(
     const anchor = pickAnchor(L.points, placed)
     placed.push(anchor)
     marks.push({ n, name, kind: 'line', featureId, anchor, path: L.points })
+  }
+
+  for (const e of extras) {
+    n += 1
+    const anchor = pickAnchor(e.points, placed)
+    placed.push(anchor)
+    marks.push({ n, name: e.name, kind: 'line', featureId: `hand.said.${e.id}`, anchor, path: e.points })
   }
 
   for (const m of mountMarks) marks.push({ ...m, n: (n += 1) })

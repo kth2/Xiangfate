@@ -46,7 +46,7 @@ import {
   type HandShot,
   type PalmAnalysis,
 } from '@/modules/shouxiang/pipeline'
-import { acceptedLines, type PalmReview as HandReview } from '@/modules/shouxiang/review'
+import { acceptedLines, saidExtras, type PalmReview as HandReview } from '@/modules/shouxiang/review'
 import type { SurveyAnswers } from '@/modules/tixiang/survey'
 import {
   buildPalmMarks,
@@ -616,7 +616,11 @@ export function Capture() {
                 role: dom === null ? null : r.side === dom ? ('后天' as const) : ('先天' as const),
                 image,
                 marks: marksToViewSpace(
-                  marksToSourceSpace(buildPalmMarks(acceptedLines(r), NO_MOUNTS), frame),
+                  marksToSourceSpace(buildPalmMarks(
+                      acceptedLines(r),
+                      NO_MOUNTS,
+                      saidExtras(r).map((e) => ({ name: e.name, id: e.id, points: r.extras[e.id].points })),
+                    ), frame),
                   view,
                 ),
               }
@@ -744,7 +748,7 @@ export function Capture() {
             onChange={(value) => setReview({ ...review, value })}
           />
         ) : palm ? (
-          <PalmReview image={palm.analysis.normalized} flip={palm.analysis.thumbRight} review={palm.review} onChange={setHand} />
+          <PalmReview image={palm.analysis.normalized} ink={palm.analysis.ink} flip={palm.analysis.thumbRight} review={palm.review} onChange={setHand} />
         ) : (
           <div className="card relative mb-5 overflow-hidden">
             <img src={preview} alt="" className="block w-full" />
