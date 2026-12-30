@@ -41,13 +41,24 @@ import {
   THREE_COURTS,
   ZYGOMATIC,
 } from './landmarks'
-import { HAIRLINE_FACTOR } from './thresholds'
+import { buildFaceFrame } from './normalize'
+import { COURT_TYPICAL, HAIRLINE_FACTOR } from './thresholds'
 
 export type Side = 'left' | 'right'
 
 export interface FaceMetrics {
   iodPx: number
-  threeCourts: { upper: number; middle: number; lower: number; maxDiff: number }
+  threeCourts: {
+    upper: number
+    middle: number
+    lower: number
+    /** 各停与参照之差，三个差值之间的最大相差 */
+    maxDiff: number
+    /** 比参照多（正）或少（负）多少。有真发际线时参照是多数人，否则是 1/3 */
+    dev: { upper: number; middle: number; lower: number }
+    /** 上停是不是按真实发际线量的，0 / 1（数字，好让连拍取中位数） */
+    real: number
+  }
   fiveEye: number
   innerGap: number
   brow: Record<Side, BrowMetrics>
@@ -121,10 +132,29 @@ export interface ContourMetrics {
   chinRadius: number
 }
 
+/**
+ * 先把脸转正再量。
+ *
+ * 直接在照片上量，低头、侧脸、歪头都会混进比例里。拿同一个人的多张照片复测：
+ * 山根的「人与人差别占比」从 0.24 升到 0.56，准头 0.25 → 0.43，眉弯 0.37 → 0.58。
+ */
+export function computeFrontalMetrics(
+  landmarks: P3[],
+  imgWidth: number,
+  imgHeight: number,
+  transformMatrix?: number[],
+  hairlineRatio?: number,
+): FaceMetrics {
+  const frame = buildFaceFrame({ landmarks, imgWidth, imgHeight, transformMatrix })
+  // 帧内坐标以 IOD 为单位、三轴等比，等同于一张正方形照片
+  return { ...computeFaceMetrics(frame.points, 1, 1, hairlineRatio), iodPx: frame.iodPx }
+}
+
 export function computeFaceMetrics(
   landmarks: P3[],
   imgWidth: number,
   imgHeight: number,
+  hairlineRatio?: number,
 ): FaceMetrics {
   // 关键点是归一化的，但图像未必是正方形；换算到「等比像素」空间再算距离，
   // 否则宽高比会污染所有长度比例
@@ -143,7 +173,7 @@ export function computeFaceMetrics(
 
   // landmark 10 是网格顶端而非发际线，直接用会把上停系统性低估约一半。
   // HAIRLINE_FACTOR 是由规范脸推出的修正系数，详见 thresholds.ts
-  const upperRaw = (browLineY - yTop) * HAIRLINE_FACTOR
+  const upperRaw = (browLineY - yTop) * (hairlineRatio ?? HAIRLINE_FACTOR)
   const middleRaw = yNose - browLineY
   const lowerRaw = yChin - yNose
   const total = upperRaw + middleRaw + lowerRaw || 1
@@ -152,10 +182,17 @@ export function computeFaceMetrics(
     middle: middleRaw / total,
     lower: lowerRaw / total,
   }
+  const third = 1 / 3
+  const ref = hairlineRatio ? COURT_TYPICAL : { upper: third, middle: third, lower: third }
+  const dev = {
+    upper: courts.upper - ref.upper,
+    middle: courts.middle - ref.middle,
+    lower: courts.lower - ref.lower,
+  }
   const maxDiff = Math.max(
-    Math.abs(courts.upper - courts.middle),
-    Math.abs(courts.middle - courts.lower),
-    Math.abs(courts.upper - courts.lower),
+    Math.abs(dev.upper - dev.middle),
+    Math.abs(dev.middle - dev.lower),
+    Math.abs(dev.upper - dev.lower),
   )
 
   /* ---------- 五眼 ---------- */
@@ -321,7 +358,7 @@ export function computeFaceMetrics(
 
   return {
     iodPx,
-    threeCourts: { ...courts, maxDiff },
+    threeCourts: { ...courts, maxDiff, dev, real: hairlineRatio ? 1 : 0 },
     fiveEye,
     innerGap,
     brow: { left: browMetrics('left'), right: browMetrics('right') },

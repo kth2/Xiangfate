@@ -1,7 +1,7 @@
-import type { Digest, DigestPoint } from '@/core/digest'
+import type { Digest, DigestPoint, RetakeTip } from '@/core/digest'
 
 /** 报告第一屏：不用往下翻，也不用等 AI，就知道这次看出了什么 */
-export function DigestCard({ digest }: { digest: Digest }) {
+export function DigestCard({ digest, tips = [] }: { digest: Digest; tips?: RetakeTip[] }) {
   const empty = !digest.strengths.length && !digest.cautions.length
   return (
     <section className="card p-5">
@@ -22,6 +22,15 @@ export function DigestCard({ digest }: { digest: Digest }) {
       >
         {digest.reliability.label}
       </p>
+      {tips.length > 0 && (
+        <ul className="mt-1.5 flex flex-col gap-1 text-[13px] leading-relaxed text-subtle">
+          {tips.map((t) => (
+            <li key={t.action}>
+              {t.action}再拍，还能看{t.labels.join('、')}
+            </li>
+          ))}
+        </ul>
+      )}
     </section>
   )
 }

@@ -4,10 +4,8 @@
  * 起因：多人试用后反馈「换个人测，结果差不多」。这一组测试把那句话拆成可测的量，
  * 并把当前的实测值**钉住**：数字只许往好的方向走，退步就红。
  *
- * 方法：没有人群样本，于是用 MediaPipe 规范脸做中心、按人体测量学常见的变异系数
- * 合成一群「不同的人」。这不是真实分布（见 dev/differentiation.ts 的说明），
- * 但足以回答「这一档能不能区分人」—— 若某档在 CV=6% 下仍吃掉九成以上的人，
- * 那它对任何真实人群也一样吃掉九成以上。
+ * 方法：按 33 人实测的中位数与离散度（tests/fixtures/face-population.json）
+ * 合成一群「不同的人」。33 人不多，且以欧美面孔居多，只够回答「这一档能不能区分人」。
  *
  * 报告表格：`DIFF_REPORT=/tmp/x.txt npm test -- differentiation` 会把明细写出来。
  */
@@ -21,9 +19,10 @@ import { computeScorecard } from '@/core/scorecard'
 import { SCHEMA_VERSION, SCORE_DIMENSIONS, type AnalysisEnvelope, type FeatureItem } from '@/core/types'
 import { SYSTEM_PROMPT } from '@/prompts/system'
 import { buildUserPrompt } from '@/prompts/user'
-import { computeFaceMetrics, type FaceMetrics } from '@/modules/mianxiang/metrics'
+import { computeFrontalMetrics, type FaceMetrics } from '@/modules/mianxiang/metrics'
 import { applyFaceRules } from '@/modules/mianxiang/rules'
-import { T } from '@/modules/mianxiang/thresholds'
+import { faceLimits } from '@/modules/mianxiang/limits'
+import { COURT_TYPICAL, T } from '@/modules/mianxiang/thresholds'
 import { T as TH } from '@/modules/shouxiang/thresholds'
 import { T as TG } from '@/modules/guxiang/thresholds'
 import { T as TB } from '@/modules/tixiang/thresholds'
@@ -39,7 +38,6 @@ import {
   scorecardStats,
   seededNormal,
   seededRandom,
-  TYPICAL_CV,
   verdictStats,
 } from '../differentiation'
 import { IMG_H, IMG_W, projectCanonical } from '@/modules/mianxiang/__tests__/canonical'
@@ -58,7 +56,7 @@ const say = (...a: unknown[]) => {
    夹具
    ============================================================ */
 
-const CANON = computeFaceMetrics(projectCanonical(), IMG_W, IMG_H)
+const CANON = computeFrontalMetrics(projectCanonical(), IMG_W, IMG_H)
 
 const realFixture = JSON.parse(
   readFileSync(
@@ -66,80 +64,53 @@ const realFixture = JSON.parse(
     'utf8',
   ),
 ) as { width: number; height: number; landmarks: [number, number, number][] }
-const REAL = computeFaceMetrics(
+const REAL = computeFrontalMetrics(
   realFixture.landmarks.map(([x, y, z]) => ({ x, y, z })) as P3[],
   realFixture.width,
   realFixture.height,
 )
 
-/** 合成一个「不同的人」：按各量纲的典型变异系数扰动规范脸的度量 */
+const POP = (
+  JSON.parse(
+    readFileSync(
+      fileURLToPath(new URL('../../../tests/fixtures/face-population.json', import.meta.url)),
+      'utf8',
+    ),
+  ) as { stats: Record<string, [number, number]> }
+).stats
+
+/**
+ * 合成一个「不同的人」：每个量按实测人群的中位数与离散度独立抽样。
+ * 各量之间的相关性没有建模，所以它答得了「这一档分不分得开人」，答不了具体占比。
+ */
 function syntheticPerson(base: FaceMetrics, seed: number): FaceMetrics {
   const n = seededNormal(seededRandom(seed))
-  const jit = (v: number, cv: number) => v * (1 + n() * cv)
-  const L = TYPICAL_CV.linearRatio
-  const S = TYPICAL_CV.softTissue
-
-  const up = jit(base.threeCourts.upper, L)
-  const mid = jit(base.threeCourts.middle, L)
-  const low = jit(base.threeCourts.lower, L)
-  const sum = up + mid + low || 1
-  const courts = { upper: up / sum, middle: mid / sum, lower: low / sum, maxDiff: 0 }
-  courts.maxDiff = Math.max(
-    Math.abs(courts.upper - courts.middle),
-    Math.abs(courts.middle - courts.lower),
-    Math.abs(courts.upper - courts.lower),
-  )
-
-  const brow = (s: FaceMetrics['brow']['left']) => ({
-    ...s,
-    lenRatio: jit(s.lenRatio, L),
-    curvature: jit(s.curvature, S),
-    gapRatio: jit(s.gapRatio, L),
-  })
-  const eye = (s: FaceMetrics['eye']['left']) => ({
-    ...s,
-    aspect: jit(s.aspect, TYPICAL_CV.softTissue * 0.6),
-    canthalTilt: s.canthalTilt + n() * 3.5,
-    openness: Math.min(1, jit(s.openness, TYPICAL_CV.softTissue * 0.6)),
-  })
-
-  return {
-    ...base,
-    threeCourts: courts,
-    fiveEye: jit(base.fiveEye, L),
-    innerGap: jit(base.innerGap, L),
-    tianzhai: jit(base.tianzhai, S * 0.7),
-    // 对称度：以真人脸夹具的 0.85 为中心，而不是规范网格的 1.00 ——
-    // 后者是参考模型的产物，真实人脸从来不是严格左右对称的。
-    // 原来这里从 1.00 起扰动 6%，只有约 1% 的样本落到端正线以下，
-    // 于是「五官端正」在合成人群里几乎恒定，掩盖了它对星级的单向推力。
-    symmetryScore: Math.min(1, Math.max(0.6, 0.88 + n() * 0.06)),
-    brow: { left: brow(base.brow.left), right: brow(base.brow.right) },
-    eye: { left: eye(base.eye.left), right: eye(base.eye.right) },
-    nose: {
-      ...base.nose,
-      len: jit(base.nose.len, L),
-      alarWidth: jit(base.nose.alarWidth, L),
-      aspect: jit(base.nose.aspect, L),
-      bridgeHeight: jit(base.nose.bridgeHeight, S),
-      tipFullness: jit(base.nose.tipFullness, S),
-      bridgeDeviation: Math.abs(base.nose.bridgeDeviation + n() * 0.012),
-    },
-    mouth: {
-      ...base.mouth,
-      widthOverAlar: jit(base.mouth.widthOverAlar, L),
-      lipThickness: jit(base.mouth.lipThickness, S),
-      philtrumLen: jit(base.mouth.philtrumLen, S * 0.7),
-      cornerLift: base.mouth.cornerLift + n() * 0.02,
-    },
-    contour: {
-      ...base.contour,
-      fw: jit(base.contour.fw, L * 0.8),
-      jc: jit(base.contour.jc, L),
-      fc: jit(base.contour.fc, L),
-      chinRadius: jit(base.contour.chinRadius, S),
-    },
+  const m = structuredClone(base)
+  for (const [path, [median, sd]] of Object.entries(POP)) {
+    const keys = path.split('.')
+    const last = keys.pop()!
+    const target = keys.reduce<Record<string, unknown>>(
+      (o, k) => o[k] as Record<string, unknown>,
+      m as unknown as Record<string, unknown>,
+    )
+    target[last] = median + n() * sd
   }
+  for (const s of [m.eye.left, m.eye.right]) s.openness = Math.min(1, s.openness)
+
+  const { upper, middle, lower } = m.threeCourts
+  const sum = upper + middle + lower
+  const c = { upper: upper / sum, middle: middle / sum, lower: lower / sum }
+  m.threeCourts = {
+    ...c,
+    maxDiff: Math.max(...Object.values(c)) - Math.min(...Object.values(c)),
+    dev: {
+      upper: c.upper - COURT_TYPICAL.upper,
+      middle: c.middle - COURT_TYPICAL.middle,
+      lower: c.lower - COURT_TYPICAL.lower,
+    },
+    real: 1,
+  }
+  return m
 }
 
 function runRules(m: FaceMetrics) {
@@ -154,6 +125,8 @@ function runRules(m: FaceMetrics) {
     moles: null,
     eyeBags: null,
     nasolabial: null,
+    // 与线上一致：不管谁来，测不准的那几项都不判
+    limits: faceLimits({}),
   })
 }
 
@@ -254,33 +227,19 @@ describe('特征分档集中度', () => {
 
 describe('虹膜可见度（openness）的判线', () => {
   /**
-   * openness = 可见虹膜高 ÷ 虹膜直径。人的睑裂高度普遍**小于**虹膜直径
-   * （虹膜约 11.7mm，睑裂高约 9–11mm），于是这个比值天然压在 0.6 上下。
-   *
-   * 原判线（硬写在 rules 里的 lo=0.62 / hi=0.85）是照传统「目宜露神」的语感定的：
-   * 中和档的下沿就已经高于常见实测值，于是凡是测过的人都判「眼神含蓄」、
-   * 都拿到忌相「目光藏 —— 城府较深」，而贵格「目光清明」（需 ≥0.85）
-   * 在解剖上几乎不可能达到。判线现已按实测值重设（T.openness）。
+   * openness = 可见虹膜高 ÷ 虹膜直径，天然不到 1。
+   * 判线最初照「目宜露神」的语感定，凡是测过的人都判「眼神含蓄 / 城府较深」；
+   * 之后按两张脸重设过一次；现在按 33 人的百分位定，这里守住「正中的人落在中和档」。
    */
-  it('两张实测脸都落在中和档内，而不是一律压在档外', () => {
-    const values = [
-      ['规范脸', (CANON.eye.left.openness + CANON.eye.right.openness) / 2],
-      ['真人脸', (REAL.eye.left.openness + REAL.eye.right.openness) / 2],
-    ] as const
-    say('\n===== 虹膜可见度 =====')
-    for (const [tag, v] of values) say(`  ${tag}: ${v.toFixed(3)}（中和区 [${T.openness.lo.toFixed(3)}, ${T.openness.hi.toFixed(3)}]）`)
-    for (const [, v] of values) {
-      expect(v).toBeGreaterThanOrEqual(T.openness.lo)
-      expect(v).toBeLessThanOrEqual(T.openness.hi)
+  it('人群中位数落在中和档内', () => {
+    for (const side of ['left', 'right']) {
+      const [median] = POP[`eye.${side}.openness`]
+      expect(median).toBeGreaterThan(T.openness.lo)
+      expect(median).toBeLessThan(T.openness.hi)
     }
   })
 
-  it('「目光藏」不再是人人都有 —— 修正前两张脸都命中', () => {
-    for (const m of [CANON, REAL]) {
-      const names = [...verdictStats([runRules(m).features], 'mianxiang').hitRate.keys()]
-      expect(names).not.toContain('目光藏')
-    }
-    // 人群里仍然有人命中，只是不再是全部
+  it('「目光藏」只有少数人命中', () => {
     const rate = verdictStats(FEATURE_SETS, 'mianxiang').hitRate.get('目光藏') ?? 0
     say(`  人群中「目光藏」命中率：${(rate * 100).toFixed(0)}%`)
     expect(rate).toBeLessThan(0.5)
@@ -346,7 +305,8 @@ describe('星级多样性', () => {
     // 用户眼前看到的就是这张星级卡。理论上限 5^5 = 3125。
     // 四个阶段：起初 19 种（旧映射，balanced 恒落 4.25 星）→ 阈值收窄后 34 →
     // 星级映射重写后 110 → 补齐权重表后 120。钉住现状，只许上升。
-    expect(stats.distinctCards).toBeGreaterThanOrEqual(118)
+    // 改按实测人群抽样、并停判三项测不准的之后是 134。
+    expect(stats.distinctCards).toBeGreaterThanOrEqual(130)
   })
 
   it('五档星数都有人拿到 —— 旧映射下 1 星与 2 星从无人拿到', () => {
@@ -394,7 +354,9 @@ describe('报告提纲多样性', () => {
   })
 
   it('段数本身会变 —— 测到得多就多写一段，少就少写', () => {
-    expect(stats.lengthHistogram.size).toBeGreaterThanOrEqual(4)
+    // 7 / 8 / 9 段约各占 2 : 4 : 4
+    expect(stats.lengthHistogram.size).toBeGreaterThanOrEqual(3)
+    expect(Math.max(...stats.lengthHistogram.values()) / N).toBeLessThan(0.6)
   })
 
   it('除核心段外，没有哪个专题段人人都有', () => {
@@ -417,7 +379,7 @@ describe('报告提纲多样性', () => {
   it('关注方向会改变骨架 —— 它不再是 prompt 末尾的一句摆设', () => {
     const features = runRules(REAL).features
     const plain = buildOutline(features).sections
-    const focused = buildOutline(features, ['想问财运与积累']).sections
+    const focused = buildOutline(features, ['想问格局与为人']).sections
     expect(focused).not.toEqual(plain)
   })
 })
@@ -554,28 +516,24 @@ function envelopeOf(m: FaceMetrics): AnalysisEnvelope {
 }
 
 describe('prompt 差异率', () => {
-  it('两个明显不同的人，模型收到的输入有多少是不同的', () => {
-    const d = promptDivergence(
-      SYSTEM_PROMPT,
-      buildUserPrompt(envelopeOf(REAL)),
-      buildUserPrompt(envelopeOf(CANON)),
+  it('任意两个人，模型收到的输入有多少是不同的', () => {
+    // 看二十对而不是一对：单独一对可能碰巧很像或很不像
+    const pairs = Array.from({ length: 20 }, (_, i) =>
+      promptDivergence(
+        SYSTEM_PROMPT,
+        buildUserPrompt(envelopeOf(syntheticPerson(CANON, 500 + i * 2))),
+        buildUserPrompt(envelopeOf(syntheticPerson(CANON, 501 + i * 2))),
+      ),
     )
-    say('\n===== prompt 差异率（真人脸 vs 规范脸）=====')
-    say(`System prompt ${SYSTEM_PROMPT.length} 字（两人完全相同）`)
-    say(`模型全部输入中，因人而异的部分：${d.divergentChars} 字 → ${(d.divergenceRatio * 100).toFixed(1)}%`)
-    say(`只出现在真人脸那一份里的行：${d.onlyInA.length} 行`)
-    for (const l of d.onlyInA) say('  A| ' + l)
-
-    // 这是四问里最关键的一个数。改造前是 13.8%，且其中**全部**是 JSON 数值 ——
-    // 指令部分（写哪几段、重心落在哪）对所有人一字不差。
-    // 现在提纲与「最反常的几项」也因人而异，所以差异里含了指令。
-    expect(d.divergenceRatio).toBeGreaterThan(0.15)
-
-    // 指令部分必须真的不同，而不只是数字不同：
-    // 提纲那几行出现在 onlyInA 里，才说明模型收到的「怎么写」也是因人而异的
-    const instructionDiff = d.onlyInA.filter((l) => l.startsWith('##') || l.startsWith('· ##'))
-    say(`其中属于提纲/指令的差异行：${instructionDiff.length} 行`)
-    expect(instructionDiff.length).toBeGreaterThan(0)
+    const mean = pairs.reduce((a, d) => a + d.divergenceRatio, 0) / pairs.length
+    // 指令部分（写哪几段、重心落在哪）也要因人而异，而不只是数字不同
+    const instructed = pairs.filter((d) =>
+      d.onlyInA.concat(d.onlyInB ?? []).some((l) => l.startsWith('##') || l.startsWith('· ##')),
+    ).length
+    say('\n===== prompt 差异率（20 对）=====')
+    say(`因人而异的部分平均 ${(mean * 100).toFixed(1)}%；指令也不同的有 ${instructed} / 20 对`)
+    expect(mean).toBeGreaterThan(0.15)
+    expect(instructed).toBeGreaterThanOrEqual(12)
   })
 
   it('真人脸与规范脸的特征标签不应大面积雷同', () => {

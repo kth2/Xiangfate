@@ -45,7 +45,15 @@ function headlineOf(env: AnalysisEnvelope): string {
     case 'mianxiang': {
       const d = env.derived as MianxiangDerived
       const el = d.fiveElements.primary
-      return [el === '兼形' ? '五行兼形' : `${el}形`, d.faceShape, COURT[d.courtDominance]].join(' · ')
+      // 没量到的就不写进标题 —— 额头被头发盖住时，不能还说「三停匀称」
+      const seen = (id: string) => !env.unavailable.some((u) => u.id === id)
+      return [
+        seen('face.fiveElements') ? (el === '兼形' ? '五行兼形' : `${el}形`) : '',
+        seen('face.shape') ? d.faceShape : '',
+        seen('face.threeCourts') ? COURT[d.courtDominance] : '',
+      ]
+        .filter(Boolean)
+        .join(' · ') || '面相'
     }
     case 'shouxiang': {
       const d = env.derived as ShouxiangDerived
@@ -63,6 +71,25 @@ function headlineOf(env: AnalysisEnvelope): string {
   }
 }
 
+export interface RetakeTip {
+  action: string
+  labels: string[]
+}
+
+/** 「摘下眼镜」能多看哪几项。只收照着做就有用的，测不准的老毛病不在此列 */
+export function retakeTips(env: AnalysisEnvelope): RetakeTip[] {
+  const byAction = new Map<string, string[]>()
+  for (const u of env.unavailable) {
+    const action = u.detail.match(/([^。，]+)再拍就能看$/)?.[1]
+    if (action) byAction.set(action, [...(byAction.get(action) ?? []), u.label])
+  }
+  return [...byAction]
+    .map(([action, labels]) => ({ action, labels }))
+    .sort((a, b) => b.labels.length - a.labels.length)
+}
+
+const COMMONPLACE = new Set(['骨肉相称'])
+
 export function buildDigest(env: AnalysisEnvelope): Digest {
   const verdicts = collectVerdicts(env.features)
   const configs = env.configurations?.detected ?? []
@@ -74,7 +101,7 @@ export function buildDigest(env: AnalysisEnvelope): Digest {
       .sort((a, b) => b.confidence - a.confidence)
     // 已经被组合讲过的部位不再单独占一条，免得两条说的是同一件事
     const covered = new Set(fromConfigs.flatMap((c) => c.chain.map((l) => l.featureId)))
-    return [
+    const points = [
       ...fromConfigs.map((c) => ({
         name: c.configuration,
         text: c.meaning,
@@ -83,7 +110,10 @@ export function buildDigest(env: AnalysisEnvelope): Digest {
       ...verdicts
         .filter((v) => v.tone === tone && !covered.has(v.featureId))
         .map((v) => ({ name: v.name, text: v.text, inferred: v.inferred })),
-    ].slice(0, MAX_POINTS)
+    ]
+    // 六成人都有的象，有别的可说时就让位
+    const rare = points.filter((p) => !COMMONPLACE.has(p.name))
+    return [...rare, ...points.filter((p) => COMMONPLACE.has(p.name))].slice(0, MAX_POINTS)
   }
 
   return {

@@ -86,12 +86,33 @@ export function planFaceCrop(
   if (!leveled && !zoomed) return null
 
   const short = Math.min(width, height)
-  const margin = Math.min(CROP_MARGIN, Math.max(CROP_MARGIN_MIN, (short * 1.05) / box.w))
-  let cw = box.w * margin
-  let ch = Math.max((cw * 4) / 3, box.h * 1.6)
-  let x0 = box.cx - cw / 2
-  // 网格顶端只到发际，往上多留一点给头发
-  let y0 = box.cy - box.h * 0.05 - ch / 2
+  const widest = Math.min(CROP_MARGIN, Math.max(CROP_MARGIN_MIN, (short * 1.05) / box.w))
+  const frame = (margin: number) => {
+    const cw = box.w * margin
+    const ch = Math.max((cw * 4) / 3, box.h * 1.6)
+    // 网格顶端只到额中，往上多留一点给头发
+    return { cw, ch, x0: box.cx - cw / 2, y0: box.cy - box.h * 0.05 - ch / 2 }
+  }
+  let { cw, ch, x0, y0 } = frame(widest)
+  if (leveled) {
+    // 转正后四角会露出画面外的空白。留白多就把框收紧，别让大色块占着画面
+    const blank = (g: ReturnType<typeof frame>) => {
+      let out = 0
+      for (let i = 0; i < 12; i++) {
+        for (let k = 0; k < 12; k++) {
+          const u = g.x0 + ((i + 0.5) / 12) * g.cw
+          const v = g.y0 + ((k + 0.5) / 12) * g.ch
+          const sx = u * cos + v * sin
+          const sy = -u * sin + v * cos
+          if (sx < 0 || sy < 0 || sx > width || sy > height) out++
+        }
+      }
+      return out / 144
+    }
+    for (let m = widest; m > 1.6 && blank(frame(m)) > 0.06; m -= 0.1) {
+      ;({ cw, ch, x0, y0 } = frame(m - 0.1))
+    }
+  }
   if (!leveled) {
     // 没有旋转就不必出现画面外的空白：框太大先缩，再整体推回图内
     cw = Math.min(cw, width)

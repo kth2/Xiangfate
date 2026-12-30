@@ -6,7 +6,7 @@
  */
 
 import { MIDLINE, THREE_COURTS } from '../landmarks'
-import { HAIRLINE_FACTOR } from '../thresholds'
+import { COURT_TYPICAL, HAIRLINE_FACTOR } from '../thresholds'
 import type { FaceFrame } from '../normalize'
 import { pctStr, round3, type FeatureModule, type FeatureSpec, type Measurement } from './types'
 
@@ -70,8 +70,9 @@ export const threeCourtsModule: FeatureModule = {
     const yNose = yOf(THREE_COURTS.noseBase)
     const yChin = yOf(THREE_COURTS.chin)
 
-    // landmark 10 是网格顶端而非真实发际线，直接用会把上停系统性低估约一半
-    const upper = (browLineY - yTop) * HAIRLINE_FACTOR
+    // landmark 10 是网格顶端而非真实发际线。量到了真发际就用真的，没有才用固定系数外推
+    const real = frame.hairlineRatio
+    const upper = (browLineY - yTop) * (real ?? HAIRLINE_FACTOR)
     const middle = yNose - browLineY
     const lower = yChin - yNose
     const total = upper + middle + lower || 1
@@ -79,7 +80,10 @@ export const threeCourtsModule: FeatureModule = {
     const u = upper / total
     const m = middle / total
     const l = lower / total
-    const maxDiff = Math.max(Math.abs(u - m), Math.abs(m - l), Math.abs(u - l))
+    // 「匀称」比的是多数人的三停，不是 1:1:1 —— 真实发际下，多数人本来就上短下长
+    const t = real ? COURT_TYPICAL : { upper: 1 / 3, middle: 1 / 3, lower: 1 / 3 }
+    const [du, dm, dl] = [u - t.upper, m - t.middle, l - t.lower]
+    const maxDiff = Math.max(Math.abs(du - dm), Math.abs(dm - dl), Math.abs(du - dl))
     const balance = Math.max(0, 1 - maxDiff / (1 / 3))
 
     // 中轴偏斜：把中轴点拟合成一条线，看它离帧内竖直差多少
@@ -94,14 +98,16 @@ export const threeCourtsModule: FeatureModule = {
       {
         specId: 'face3d.threeCourts.upper',
         value: round3(u),
-        evidence: `${courts}（上停经发际线系数 ${HAIRLINE_FACTOR} 修正）`,
+        evidence: real ? `${courts}（按实际发际线）` : `${courts}（上停经发际线系数 ${HAIRLINE_FACTOR} 修正）`,
       },
       { specId: 'face3d.threeCourts.middle', value: round3(m), evidence: courts },
       { specId: 'face3d.threeCourts.lower', value: round3(l), evidence: courts },
       {
         specId: 'face3d.threeCourts.balance',
         value: round3(balance),
-        evidence: `三段两两最大差 ${pctStr(maxDiff)}，均分为 33.3% 时匀称度为 1`,
+        evidence: real
+          ? `与多数人的三停相比，三段的偏差最多相差 ${pctStr(maxDiff)}`
+          : `三段两两最大差 ${pctStr(maxDiff)}，均分为 33.3% 时匀称度为 1`,
       },
       {
         specId: 'face3d.threeCourts.tilt',

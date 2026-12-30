@@ -26,7 +26,14 @@ import { formatMb, totalBytes } from '@/mediapipe/loader'
 import { findFace, flipUpsideDown } from '@/mediapipe/faceFinder'
 import { useLiveHint } from '../useLiveHint'
 import { detect, eulerFromMatrix, NoSubjectError, type DetectResult } from '@/mediapipe/detect'
-import { buildMianxiangEnvelope } from '@/modules/mianxiang/pipeline'
+import {
+  buildMianxiangEnvelope,
+  proposeReview,
+  type FaceReview as Review,
+} from '@/modules/mianxiang/pipeline'
+import type { Mole } from '@/modules/mianxiang/marks'
+import { segmentHair } from '@/mediapipe/hair'
+import { FaceReview } from '../components/FaceReview'
 import { buildTixiangEnvelope } from '@/modules/tixiang/pipeline'
 import { buildGuxiangEnvelope } from '@/modules/guxiang/pipeline'
 import {
@@ -157,6 +164,8 @@ export function Capture() {
   /** 换了流就 +1，effect 靠它重新接线；不用 facing 当依赖，免得和「同朝向重开」耦合 */
   const [streamKey, setStreamKey] = useState(0)
   const [check, setCheck] = useState<PhotoCheck | null>(null)
+  /** 机器标的发际、眼镜、候选痣，等用户核对。只有面相的正面照有 */
+  const [review, setReview] = useState<{ value: Review; candidates: Mole[]; w: number; h: number } | null>(null)
   /** 找脸时自动做了什么（摆正、放大、挑人） */
   const [notes, setNotes] = useState<string[]>([])
   /** 必拍的一张认不出来时，允许跳过它 —— 不能让人卡死在这里 */
@@ -390,11 +399,16 @@ export function Capture() {
         { kind: shot.kind, detection: res, bitmap: used, previewUrl: shown, extraDetections },
       ]
       setCanSkip(false)
+      const img = toImageData(used)
+      if (spec!.type === 'mianxiang') {
+        const p = proposeReview(img, res.landmarks, await segmentHair(used))
+        setReview({ value: p.review, candidates: p.candidates, w: used.width, h: used.height })
+      }
       setResult(res)
       setCheck(
         checkPhoto({
           kind: shot.kind,
-          img: toImageData(used),
+          img,
           landmarks: res.landmarks,
           pose: res.transformMatrix ? eulerFromMatrix(res.transformMatrix) : null,
           blendshapes: res.blendshapes,
@@ -492,6 +506,7 @@ export function Capture() {
             bitmap: front.bitmap,
             subject,
             extraDetections: front.extraDetections,
+            review: review?.value,
           })
           break
         }
@@ -733,10 +748,22 @@ export function Capture() {
         <Header name={spec.name} onBack={retake} backLabel="重拍" />
         <div className="rule-gold my-6" />
 
-        <div className="card relative mb-5 overflow-hidden">
-          <img src={preview} alt="" className="block w-full" />
-          <LandmarkOverlay points={points} detector={currentShot!.detector} connections={connections} />
-        </div>
+        {review ? (
+          <FaceReview
+            src={preview}
+            width={review.w}
+            height={review.h}
+            landmarks={result.landmarks}
+            review={review.value}
+            candidates={review.candidates}
+            onChange={(value) => setReview({ ...review, value })}
+          />
+        ) : (
+          <div className="card relative mb-5 overflow-hidden">
+            <img src={preview} alt="" className="block w-full" />
+            <LandmarkOverlay points={points} detector={currentShot!.detector} connections={connections} />
+          </div>
+        )}
 
         {check && (
           <div

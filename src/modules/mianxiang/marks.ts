@@ -13,6 +13,7 @@
  */
 
 import { bounds, median, pointInPolygon, type P2, type P3 } from '@/core/geom'
+import { hairNear, type HairMask } from './hairline'
 import { BROW, EYE, FACE_OVAL, IOD_PAIR, MOUTH, NOSE } from './landmarks'
 
 export interface Mole {
@@ -24,6 +25,8 @@ export interface Mole {
   /** 相对周围肤色的暗度落差，0–1，越大越明显 */
   contrast: number
   position: MolePosition
+  /** 用户自己点上去的 */
+  byUser?: boolean
 }
 
 export type MolePosition =
@@ -118,12 +121,34 @@ export interface NasolabialResult {
    痣 / 斑点
    ============================================================ */
 
+/** 用户在照片上点出来的痣 */
+export function moleAt(p: P2, lm: P3[], w: number, h: number): Mole {
+  return {
+    x: +p.x.toFixed(4),
+    y: +p.y.toFixed(4),
+    sizeRatio: 0.02,
+    contrast: 0.2,
+    position: classifyPosition(p, lm, iodPx(lm, w), w, h),
+    byUser: true,
+  }
+}
+
 /** 一张脸上超过这个数，基本可以断定是雀斑、痘或噪点，而不是痣 */
 const MAX_PLAUSIBLE_MOLES = 12
 
-export function detectMoles(img: ImageData, lm: P3[]): MoleResult {
+/** 痣约占 IOD 的 3%。双眼外眦不到这么多像素时，一颗痣只剩四五个像素，与噪点无从区分 */
+const MOLE_MIN_IOD = 170
+
+export interface MoleOptions {
+  /** 头发概率图。刘海、鬓角、眉上碎发全是深色小团，不排除就全成了痣 */
+  hair?: HairMask | null
+  /** 戴眼镜时，眉眼到颧上缘一整片都不看 */
+  glasses?: boolean
+}
+
+export function detectMoles(img: ImageData, lm: P3[], opts: MoleOptions = {}): MoleResult {
   const iod = iodPx(lm, img.width)
-  if (iod < 40) return { moles: [], failed: 'roi_too_small' }
+  if (iod < MOLE_MIN_IOD) return { moles: [], failed: 'roi_too_small' }
 
   const oval = FACE_OVAL.map((i) => pt(lm[i]))
   // 向内收一圈：轮廓边缘混着头发、耳朵与背景，误检最多
@@ -153,6 +178,8 @@ export function detectMoles(img: ImageData, lm: P3[]): MoleResult {
   const rl = Math.max(rs + 3, Math.round(iod * 0.05))
 
   const exclude = exclusionPolys(lm, iod, img.width, img.height)
+  if (opts.glasses) exclude.push(eyewearPoly(lm, iod, img.width, img.height))
+  const { hair } = opts
   const mask = new Uint8Array(w * h)
 
   for (let y = rl; y < h - rl; y++) {
@@ -160,6 +187,7 @@ export function detectMoles(img: ImageData, lm: P3[]): MoleResult {
       const px = { x: (x + x0) / img.width, y: (y + y0) / img.height }
       if (!pointInPolygon(px, skin)) continue
       if (exclude.some((poly) => pointInPolygon(px, poly))) continue
+      if (hair && hairNear(hair, px, (iod * 0.05) / img.width)) continue
 
       const small = boxMean(integral, w, x - rs, y - rs, x + rs, y + rs)
       const large = boxMean(integral, w, x - rl, y - rl, x + rl, y + rl)
@@ -190,6 +218,8 @@ export function detectMoles(img: ImageData, lm: P3[]): MoleResult {
     )
     const inside = boxMean(integral, w, blob.minX, blob.minY, blob.maxX, blob.maxY)
 
+    if (!isIsolated(integral, w, h, blob, inside, rs)) continue
+
     moles.push({
       x: +cx.toFixed(4),
       y: +cy.toFixed(4),
@@ -204,6 +234,37 @@ export function detectMoles(img: ImageData, lm: P3[]): MoleResult {
 
   moles.sort((a, b) => b.contrast - a.contrast)
   return { moles: moles.slice(0, 6), failed: null }
+}
+
+/**
+ * 痣四面都是亮皮肤。鼻孔边、皱纹、发丝、阴影交界都只有一两面亮 ——
+ * 实测原来不做这一步时，20 张不同的脸里有 12 张「眉见痣」、10 张「准头见痣」。
+ */
+function isIsolated(
+  integral: Float64Array, w: number, h: number, b: Blob, inside: number, rs: number,
+): boolean {
+  const cx = b.sumX / b.area
+  const cy = b.sumY / b.area
+  const R = Math.max(b.maxX - b.minX, b.maxY - b.minY) / 2 + rs * 2.5
+  let bright = 0
+  const N = 16
+  for (let k = 0; k < N; k++) {
+    const x = Math.round(cx + Math.cos((k / N) * 2 * Math.PI) * R)
+    const y = Math.round(cy + Math.sin((k / N) * 2 * Math.PI) * R)
+    if (x < rs || y < rs || x >= w - rs || y >= h - rs) return false
+    if (boxMean(integral, w, x - rs, y - rs, x + rs, y + rs) > inside * 1.1) bright++
+  }
+  return bright >= N - 1
+}
+
+/** 眉上缘到颧上缘的一整片，镜框、镜腿、反光都在里面 */
+function eyewearPoly(lm: P3[], iod: number, w: number, h: number): P2[] {
+  const xs = [EYE.left.outer, EYE.right.outer].map((i) => lm[i].x)
+  const top = Math.min(...[...BROW.left.all, ...BROW.right.all].map((i) => lm[i].y))
+  const bottom = Math.max(lm[EYE.left.lower].y, lm[EYE.right.lower].y) + (iod * 0.42) / h
+  const x0 = Math.min(...xs) - (iod * 0.4) / w
+  const x1 = Math.max(...xs) + (iod * 0.4) / w
+  return [{ x: x0, y: top }, { x: x1, y: top }, { x: x1, y: bottom }, { x: x0, y: bottom }]
 }
 
 /**
@@ -247,33 +308,38 @@ function classifyPosition(p: P2, lm: P3[], iod: number, w: number, h: number): M
   return '面颊'
 }
 
+/** 两侧鼻翼下缘 + 鼻小柱 */
+const NOSTRIL_AREA = [64, 98, 97, 2, 326, 327, 294, 19, 218, 438, 239, 459] as const
+
+/** 点集的凸包顶点（逆时针）。inflate 与 pointInPolygon 都要求顶点按边界顺序给 */
+function hullIdx(lm: P3[], idxs: readonly number[]): number[] {
+  const p = [...idxs].sort((a, b) => lm[a].x - lm[b].x || lm[a].y - lm[b].y)
+  const cross = (o: number, a: number, b: number) =>
+    (lm[a].x - lm[o].x) * (lm[b].y - lm[o].y) - (lm[a].y - lm[o].y) * (lm[b].x - lm[o].x)
+  const half = (list: number[]) => {
+    const out: number[] = []
+    for (const i of list) {
+      while (out.length >= 2 && cross(out[out.length - 2], out[out.length - 1], i) <= 0) out.pop()
+      out.push(i)
+    }
+    return out.slice(0, -1)
+  }
+  return [...half(p), ...half(p.reverse())]
+}
+
 /** 眼、眉、鼻孔、唇：这些天生就暗，全部排除，否则每张脸都能「测出」几十颗痣 */
 function exclusionPolys(lm: P3[], iod: number, w: number, h: number): P2[][] {
   const pad = (idxs: readonly number[], k: number) =>
     inflate(idxs.map((i) => pt(lm[i])), (iod * k) / w, (iod * k) / h)
 
-  // 鼻孔单独按点做小区 —— 早先把两个鼻孔连同鼻小柱围成一个三角形再外扩，
-  // 结果把准头一并吞了，鼻头上的痣永远测不到
-  const around = (i: number, k: number): P2[] => {
-    const rx = (iod * k) / w
-    const ry = (iod * k) / h
-    const c = pt(lm[i])
-    return [
-      { x: c.x, y: c.y - ry },
-      { x: c.x + rx, y: c.y },
-      { x: c.x, y: c.y + ry },
-      { x: c.x - rx, y: c.y },
-    ]
-  }
-
   return [
     pad([EYE.left.outer, EYE.left.upper, EYE.left.inner, EYE.left.lower], 0.16),
     pad([EYE.right.outer, EYE.right.upper, EYE.right.inner, EYE.right.lower], 0.16),
-    pad(BROW.left.all, 0.1),
-    pad(BROW.right.all, 0.1),
+    pad(hullIdx(lm, BROW.left.all), 0.12),
+    pad(hullIdx(lm, BROW.right.all), 0.12),
     pad([MOUTH.cornerLeft, MOUTH.upperOuter, MOUTH.cornerRight, MOUTH.lowerOuter], 0.1),
-    around(NOSE.nostrilLeft, 0.1),
-    around(NOSE.nostrilRight, 0.1),
+    // 鼻孔：鼻翼下缘到鼻小柱围成的一片。准头（4）在它上方，不受影响
+    pad(hullIdx(lm, NOSTRIL_AREA), 0.04),
   ]
 }
 
@@ -292,6 +358,9 @@ export function measureEyeBag(img: ImageData, lm: P3[], side: 'left' | 'right'):
   const outer = pt(lm[e.outer])
   const iod = iodPx(lm, img.width)
   const stripH = (iod * 0.13) / img.height
+  // 从睫毛根部再往下一点开始。直接从下睑点起算会把睫毛与眼线算成「泪堂暗沟」，
+  // 于是人人都是「泪堂深陷」
+  const start = lid.y + (iod * 0.045) / img.height
 
   const rowMean = (yNorm: number): number | null => {
     const y = Math.round(yNorm * img.height)
@@ -325,16 +394,16 @@ export function measureEyeBag(img: ImageData, lm: P3[], side: 'left' | 'right'):
     return peak > 1 ? Math.max(0, (peak - profile[troughIdx]) / peak) : 0
   }
 
-  const ridge = reliefAt(lid.y)
+  const ridge = reliefAt(start)
   if (ridge === null) return nil
 
   // 对照：再往下一整条带，那里是平颊，同样算峰谷落差 —— 光照方向的影响两边一样
-  const control = reliefAt(lid.y + stripH * 1.6)
+  const control = reliefAt(start + stripH * 1.6)
   const ridgeRatio = control === null ? 0 : ridge / Math.max(control, 0.02)
 
-  const cheek = rowMean(lid.y + stripH * 1.9)
+  const cheek = rowMean(start + stripH * 1.9)
   const bandMin = Math.min(
-    ...Array.from({ length: N + 1 }, (_, k) => rowMean(lid.y + (stripH * k) / N) ?? Infinity),
+    ...Array.from({ length: N + 1 }, (_, k) => rowMean(start + (stripH * k) / N) ?? Infinity),
   )
   const hollow = cheek && cheek > 1 && Number.isFinite(bandMin)
     ? Math.max(0, (cheek - bandMin) / cheek)
@@ -351,97 +420,162 @@ export function measureEyeBag(img: ImageData, lm: P3[], side: 'left' | 'right'):
    法令纹
    ============================================================ */
 
+/** 法令的走向：鼻翼 → 颊沟 → 口角外侧 → 颏旁。沟在口角**外侧**，不是鼻翼到口角的直线 */
+const FOLD_PATH = {
+  left: [358, 423, 426, 436, 432],
+  right: [129, 203, 206, 216, 212],
+} as const
+
 /**
- * 沿鼻翼 → 口角方向逐点扫描，在每个采样点的**垂线**上找最暗处。
- * 纹沟是一条连续的局部低谷 —— 用「有多少个采样点找得到低谷」来量连续性，
- * 比单纯看某处深浅稳。
+ * 沿法令走向逐点横扫，找「两边都亮、中间一道暗」的沟。
+ *
+ * 旧版沿鼻翼到口角的直线扫、窗口又窄：深法令正好落在窗外、落进了拿来对照的那条线里，
+ * 于是法令越深，算出来的倍数越小 —— 一位法令极深的长者被判成「法令浅淡」。
+ *
+ * 现在：路径用网格上颊沟那几个点；暗度取「沟底 vs 两侧较暗的那一侧」，
+ * 单边的阴影渐变因此不算沟；相邻两点的沟底必须连得上，才算同一道纹。
  */
 export function measureNasolabial(
   img: ImageData,
   lm: P3[],
   side: 'left' | 'right',
 ): NasolabialResult {
-  const alar = pt(lm[side === 'left' ? NOSE.alarLeft : NOSE.alarRight])
-  const corner = pt(lm[side === 'left' ? MOUTH.cornerLeft : MOUTH.cornerRight])
-  const iod = iodPx(lm, img.width)
   const nil: NasolabialResult = { depth: 0, depthRatio: 0, continuity: 0, pastMouthCorner: false }
+  const iod = iodPx(lm, img.width)
+  if (iod < 60) return nil
 
-  // 向下外侧延长 40%：法令过口角与否是传统关注点
-  const end = { x: alar.x + (corner.x - alar.x) * 1.4, y: alar.y + (corner.y - alar.y) * 1.4 }
-  const dx = end.x - alar.x
-  const dy = end.y - alar.y
-  const len = Math.hypot(dx * img.width, dy * img.height)
-  if (len < 12) return nil
+  const px = (i: number): P2 => ({ x: lm[i].x * img.width, y: lm[i].y * img.height })
+  const path = FOLD_PATH[side].map(px)
+  const cornerY = px(side === 'left' ? MOUTH.cornerLeft : MOUTH.cornerRight).y
+  const midX = px(NOSE.tip).x
 
-  // 垂线方向（归一化坐标下的单位法向）
-  const nx = -dy / Math.hypot(dx, dy)
-  const ny = dx / Math.hypot(dx, dy)
-  const halfW = (iod * 0.07) / img.width
-
-  const scan = (offset: number) => {
-    const N = 20
-    const depths: number[] = []
-    let clear = 0
-    let clearBelowCorner = 0
-    let belowCornerTotal = 0
-
-    for (let k = 2; k <= N; k++) {
-      const t = k / N
-      const cx = alar.x + dx * t + nx * offset
-      const cy = alar.y + dy * t + ny * offset
-
-      const vals: number[] = []
-      const M = 14
-      for (let j = -M; j <= M; j++) {
-        const x = Math.round((cx + nx * halfW * (j / M)) * img.width)
-        const y = Math.round((cy + ny * halfW * (j / M)) * img.height)
-        if (x < 0 || y < 0 || x >= img.width || y >= img.height) continue
-        const i = (y * img.width + x) * 4
-        vals.push(0.299 * img.data[i] + 0.587 * img.data[i + 1] + 0.114 * img.data[i + 2])
-      }
-      if (vals.length < 10) continue
-
-      const base = median(vals)
-      const lo = Math.min(...vals)
-      const d = base > 1 ? (base - lo) / base : 0
-      depths.push(d)
-
-      const isClear = d > 0.07
-      if (isClear) clear++
-      if (cy > corner.y) {
-        belowCornerTotal++
-        if (isClear) clearBelowCorner++
+  /** 小方块均值，压掉毛孔与压缩噪点 */
+  const q = Math.max(1, Math.round(iod * 0.006))
+  const gray = (x: number, y: number): number | null => {
+    const cx = Math.round(x)
+    const cy = Math.round(y)
+    if (cx < q || cy < q || cx >= img.width - q || cy >= img.height - q) return null
+    let sum = 0
+    let n = 0
+    for (let yy = cy - q; yy <= cy + q; yy++) {
+      for (let xx = cx - q; xx <= cx + q; xx++) {
+        const i = (yy * img.width + xx) * 4
+        sum += 0.299 * img.data[i] + 0.587 * img.data[i + 1] + 0.114 * img.data[i + 2]
+        n++
       }
     }
-    return { depths, clear, clearBelowCorner, belowCornerTotal }
+    return sum / n
+  }
+
+  const M = 14
+  const scan = (outward: number) => {
+    const rows: { d: number; at: number; y: number }[] = []
+    for (let s = 0; s < path.length - 1; s++) {
+      const a = path[s]
+      const b = path[s + 1]
+      const L = Math.hypot(b.x - a.x, b.y - a.y) || 1
+      let nx = -(b.y - a.y) / L
+      let ny = (b.x - a.x) / L
+      // 法向统一指向脸外侧
+      if ((a.x + nx - midX) * Math.sign(a.x - midX) < Math.abs(a.x - midX)) {
+        nx = -nx
+        ny = -ny
+      }
+      for (let k = s === 0 ? 2 : 0; k < 6; k++) {
+        const t = k / 6
+        const ox = a.x + (b.x - a.x) * t + nx * iod * outward
+        const oy = a.y + (b.y - a.y) * t + ny * iod * outward
+        const v: number[] = []
+        for (let j = -M; j <= M; j++) {
+          const g = gray(ox + nx * iod * 0.13 * (j / M), oy + ny * iod * 0.13 * (j / M))
+          if (g !== null) v.push(g)
+        }
+        if (v.length < 2 * M + 1) continue
+        let best = { d: 0, at: 0 }
+        for (let j = 3; j <= 2 * M - 3; j++) {
+          const wall = Math.min(Math.max(...v.slice(0, j)), Math.max(...v.slice(j + 1)))
+          const d = wall > 1 ? (wall - v[j]) / wall : 0
+          if (d > best.d) best = { d, at: j }
+        }
+        rows.push({ ...best, y: oy })
+      }
+    }
+    return rows
   }
 
   const main = scan(0)
-  if (!main.depths.length) return nil
+  if (main.length < 8) return nil
+  const joined = main.filter((r, i) => {
+    if (r.d < 0.05) return false
+    const near = (o?: { d: number; at: number }) => o && o.d >= 0.05 && Math.abs(o.at - r.at) <= 5
+    return Boolean(near(main[i - 1]) || near(main[i + 1]))
+  })
+  // 对照：再往外的平颊，同样的算法，量的是这张照片本身的皮肤纹理与噪点
+  const control = scan(0.3)
+  const base = control.length >= 6 ? median(control.map((r) => r.d)) : null
 
-  /*
-   * 对照线要落在**平颊**上，也就是背离面部中线的那一侧。
-   * 法向的正负号随 alar→corner 的走向变，不同的脸未必一致，
-   * 所以不去猜符号，直接比哪个方向离中线更远。
-   */
-  const midX = lm[NOSE.tip].x
-  const probe = (sign: number) => Math.abs(alar.x + dx * 0.5 + nx * halfW * 2 * sign - midX)
-  const outward = probe(1) >= probe(-1) ? 1 : -1
-  const control = scan(halfW * 2 * outward)
-
-  const depth = Math.min(1, median(main.depths))
-  // 对照采样不足（多半是越到脸外了）→ 不给比值，规则层只看绝对深度
-  const controlDepth = control.depths.length >= 5 ? median(control.depths) : null
-  const ratio = controlDepth === null ? 0 : depth / Math.max(controlDepth, 0.02)
-
+  const depth = median(main.map((r) => r.d))
+  const below = main.filter((r) => r.y > cornerY)
   return {
-    depth: +depth.toFixed(3),
-    depthRatio: +Math.min(20, ratio).toFixed(2),
-    continuity: +(main.clear / main.depths.length).toFixed(3),
-    // 口角以下仍有一半以上采样点看得到纹沟，才算延伸过口角
+    depth: +Math.min(1, depth).toFixed(3),
+    depthRatio: base === null ? 0 : +Math.min(20, depth / Math.max(base, 0.012)).toFixed(2),
+    continuity: +(joined.length / main.length).toFixed(3),
     pastMouthCorner:
-      main.belowCornerTotal >= 3 && main.clearBelowCorner / main.belowCornerTotal >= 0.5,
+      below.length >= 3 && below.filter((r) => joined.includes(r)).length / below.length >= 0.6,
   }
+}
+
+/* ============================================================
+   眼镜
+   ============================================================ */
+
+/**
+ * 有没有戴（有框）眼镜，0–1。
+ *
+ * 看两处：鼻梁上横过的镜桥、眼睛下方的下框。裸脸上这两处都是平滑过渡，
+ * 有框就是一道「两边亮、中间暗」的窄沟。无框与极细的金属框认不出来 ——
+ * 所以界面上另留了一个让用户自己点的开关。
+ */
+export function eyewearScore(img: ImageData, lm: P3[]): number {
+  const iod = iodPx(lm, img.width)
+  if (iod < 50) return 0
+  const px = (i: number): P2 => ({ x: lm[i].x * img.width, y: lm[i].y * img.height })
+  const half = Math.max(1, Math.round(iod * 0.03))
+
+  /** 从 a 到 b 的剖面上最深的一道窄沟 */
+  const valley = (a: P2, b: P2): number => {
+    const N = 36
+    const v: number[] = []
+    for (let k = 0; k <= N; k++) {
+      const x = a.x + ((b.x - a.x) * k) / N
+      const y = Math.round(a.y + ((b.y - a.y) * k) / N)
+      let sum = 0
+      let n = 0
+      for (let xx = Math.round(x) - half; xx <= Math.round(x) + half; xx++) {
+        if (xx < 0 || y < 0 || xx >= img.width || y >= img.height) continue
+        const i = (y * img.width + xx) * 4
+        sum += 0.299 * img.data[i] + 0.587 * img.data[i + 1] + 0.114 * img.data[i + 2]
+        n++
+      }
+      if (n) v.push(sum / n)
+    }
+    let best = 0
+    for (let j = 2; j < v.length - 2; j++) {
+      const wall = Math.min(Math.max(...v.slice(Math.max(0, j - 12), j)), Math.max(...v.slice(j + 1, j + 13)))
+      best = Math.max(best, wall > 1 ? (wall - v[j]) / wall : 0)
+    }
+    return best
+  }
+
+  const bridge = valley(px(9), px(195))
+  const rims = (['left', 'right'] as const).map((s) => {
+    const lid = px(EYE[s].lower)
+    return valley(
+      { x: lid.x, y: lid.y + iod * 0.06 },
+      { x: lid.x, y: lid.y + iod * 0.5 },
+    )
+  })
+  return +((bridge + Math.min(...rims)) / 2).toFixed(3)
 }
 
 /* ============================================================

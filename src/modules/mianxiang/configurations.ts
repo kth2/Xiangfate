@@ -31,6 +31,7 @@
  *                       没有哪一态被说成更常见。既无分布先验，三等分就是不外加假设的切法。
  *                       换个说法：index − 0.5 恰是两个分量各自偏离自身中点的均值，
  *                       ±1/6 这条线即「两分量平均偏出自身量程的三分之一」。
+ *                       （2026-12 起改用人群百分位：后 20% / 中 60% / 前 20%）
  *                       ⚠️ 宽度仍是**暂定**的：三等分只是无先验下的默认，不是量出来的分位。
  *   · nose.alarFlare    鼻翼宽 ÷ 鼻长，规范脸实测 0.667
  * 全部标 CALIBRATE：定义清楚不等于判线校准过，真实人群到手后应重设。
@@ -73,8 +74,8 @@ export const FACE_CONFIGURATIONS: readonly ConfigurationSpec[] = [
         configuration: '上盛而下薄',
         tone: 'ji',
         when: [
-          { featureId: 'face3d.threeCourts.upper', gte: 0.36, requirement: '上停明显超过三分之一' },
-          { featureId: 'face3d.threeCourts.lower', lte: 0.3, requirement: '下停明显不足三分之一' },
+          { featureId: 'face3d.threeCourts.upper', gte: 0.32, requirement: '上停明显长过多数人（约 30%）' },
+          { featureId: 'face3d.threeCourts.lower', lte: 0.342, requirement: '下停明显短于多数人（约 36%）' },
         ],
         meaning: '上停有余而下停偏薄，主早年得力而晚境根基偏浅，宜早作积蓄而不宜后手',
       },
@@ -82,8 +83,8 @@ export const FACE_CONFIGURATIONS: readonly ConfigurationSpec[] = [
         configuration: '下厚而上薄',
         tone: 'ji',
         when: [
-          { featureId: 'face3d.threeCourts.lower', gte: 0.37, requirement: '下停明显超过三分之一' },
-          { featureId: 'face3d.threeCourts.upper', lte: 0.29, requirement: '上停明显不足三分之一' },
+          { featureId: 'face3d.threeCourts.lower', gte: 0.378, requirement: '下停明显长过多数人（约 36%）' },
+          { featureId: 'face3d.threeCourts.upper', lte: 0.282, requirement: '上停明显短于多数人（约 30%）' },
         ],
         meaning: '下停厚而上停偏薄，主早年少荫庇、须自立门户，成事多在中晚，属晚成之象',
       },
@@ -97,7 +98,7 @@ export const FACE_CONFIGURATIONS: readonly ConfigurationSpec[] = [
             // 两张实测脸都会命中（0.876 / 0.966），又成了一句人人都有的话。
             featureId: 'face3d.threeCourts.balance',
             gte: 0.91,
-            requirement: '三段两两差距在 3% 以内，接近均分',
+            requirement: '三段都贴近多数人的比例，彼此偏差在 3% 以内',
           },
         ],
         meaning: '三停匀停，主一生节奏平稳，早中晚各有所依，无大起落',
@@ -137,7 +138,7 @@ export const FACE_CONFIGURATIONS: readonly ConfigurationSpec[] = [
           },
           {
             featureId: 'face3d.nose.alarFlare',
-            lte: 0.78,
+            lte: 0.9, // 人群 70 百分位；原 0.78 只有不到两成人够得到
             requirement: '鼻翼相对鼻长不过度张开',
           },
           {
@@ -161,7 +162,7 @@ export const FACE_CONFIGURATIONS: readonly ConfigurationSpec[] = [
           },
           {
             featureId: 'face3d.nose.alarFlare',
-            gte: 0.86,
+            gte: 0.93, // 人群约前 15%
             requirement: '鼻翼相对鼻长过度张开，库门不收',
           },
         ],
@@ -437,7 +438,7 @@ export const FACE_CONFIGURATIONS: readonly ConfigurationSpec[] = [
         when: [
           {
             featureId: 'face3d.boneFlesh.index',
-            gte: 0.667,
+            gte: 0.47, // 人群约前 20%
             requirement: '颌线转折硬而颊部不鼓，骨形显于肉外',
           },
         ],
@@ -449,7 +450,7 @@ export const FACE_CONFIGURATIONS: readonly ConfigurationSpec[] = [
         when: [
           {
             featureId: 'face3d.boneFlesh.index',
-            lte: 0.333,
+            lte: 0.334, // 人群约后 20%
             requirement: '颊部外鼓而颌线转折柔和，肉厚而骨不显',
           },
         ],
@@ -457,12 +458,13 @@ export const FACE_CONFIGURATIONS: readonly ConfigurationSpec[] = [
       },
       {
         configuration: '骨肉相称',
+        // 中间六成人都在这里：仍是贵象，但结论卡把它排在最后（core/digest.ts）
         tone: 'gui',
         when: [
           {
             featureId: 'face3d.boneFlesh.index',
-            gte: 0.333,
-            lte: 0.667,
+            gte: 0.334,
+            lte: 0.47,
             requirement: '骨与肉相当，轮廓不峭不浮',
           },
         ],

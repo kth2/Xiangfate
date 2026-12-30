@@ -219,7 +219,7 @@ export type Palace =
   | '夫妻宫' | '迁移宫' | '奴仆宫' | '官禄宫' | '福德宫' | '相貌宫' | '父母宫'
 
 export type FiveElement = '金' | '木' | '水' | '火' | '土'
-export type FaceShape = '圆脸' | '瓜子脸' | '由字脸' | '国字脸' | '甲字脸'
+export type FaceShape = '圆脸' | '瓜子脸' | '由字脸' | '国字脸' | '甲字脸' | '鹅蛋脸' | '目字脸'
 
 export interface MianxiangDerived {
   fiveElements: {

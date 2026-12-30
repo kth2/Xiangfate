@@ -31,35 +31,18 @@
 import type { BandSpec } from '@/core/band'
 
 /**
- * ── 带宽收窄（2026-08）─────────────────────────────────────
- * 差异化审计（src/dev/__tests__/differentiation.test.ts）量了一件事：
- * 归一化到 0–1 的明暗/深度类指标，中和区半宽普遍在 ±26%–±40%，
- * 也就是中和档一口吃掉了这些指标**自己输出范围的一半以上**。
- * 后果是两端四档形同装饰：这些特征照样占报告篇幅、照样占星级权重，
- * 却对每个人给同一个判断。
+ * ── 判线怎么来的（2026-12）─────────────────────────────────
+ * 标「人群」的区间取自 33 人的实测：公开照片、表情平静、|yaw| < 25°，
+ * 头转正后再量，每人取中位数。四条线是第 7 / 30 / 70 / 93 百分位，
+ * 也就是约四成人落在中和档。汇总数见 tests/fixtures/face-population.json。
  *
- * 于是把这一类统一收到 ±15%。这**不是校准** —— 没有人群分布可依，
- * ±15% 仍是工程判断，只是比 ±30% 少错一些：至少两端档位变得可达。
- * 标了 CALIBRATE 的项目仍然待校准，收窄不代表定案。
+ * ⚠️ 这 33 人以欧美面孔居多。眼距、眉眼间距、鼻翼、山根、准头几项
+ * 已按常识往东亚脸放宽，但放多少是工程判断，有了更合适的样本应当重算。
+ * 不许为了让某一张脸「读对」去挪线。
  *
- * 比例类（长度之比）不动：它们本来就在 ±7%–±12%，与人体测量学文献里
- * 4%–7% 的离散度同一量级。
- *
- * 中心在 0 附近的带符号量（cornerLift、canthalTilt）也不动：
- * 「半宽 ÷ 中心」对它们没有意义，实测两张脸分别落 very_high / balanced，
- * 本来就能区分人。审计里那两个夸张的百分比是除以近零中心的假象。
+ * 没标「人群」的仍是早先的工程判断，标 CALIBRATE 的待校准。
  * ────────────────────────────────────────────────────────
  */
-
-/** 围绕中心值造一个五档区间：balanced = center×[1-a, 1+a]，极端档 = ×[1-b, 1+b] */
-function around(center: number, a: number, b: number): BandSpec {
-  return {
-    veryLo: center * (1 - b),
-    lo: center * (1 - a),
-    hi: center * (1 + a),
-    veryHi: center * (1 + b),
-  }
-}
 
 /**
  * 发际线修正系数。
@@ -73,6 +56,33 @@ function around(center: number, a: number, b: number): BandSpec {
  * 想要真值需要加载 ImageSegmenter 取头发/皮肤边界 —— 那是后续增强项。
  */
 export const HAIRLINE_FACTOR = 2.22
+
+/**
+ * ── 人群参照（2026-12）─────────────────────────────────────
+ * 下面凡写「人群」的判线，取自 122 张公开人脸照（33 位不同的人，表情自然、偏转 < 25°），
+ * 先把脸转正（normalize.buildFaceFrame）再量，取 7 / 30 / 70 / 93 百分位作五档边界。
+ * 于是中和档约占四成人，两端极端档各约 7%。
+ *
+ * 比「一张规范脸 ± 15%」可靠，但仍有明显局限：
+ *   · 样本以欧美公众人物为主。眼距、眉眼间距、鼻翼、山根这几项东亚脸普遍不同，
+ *     已按样本里的东亚脸把相应一侧放宽，免得一整个族群都被判成偏离。
+ *   · 33 人仍然太少。换更大的样本时，照同一方法重取百分位即可。
+ * 不得为了让某一张脸读起来「对」而单独挪动某条线。
+ * ────────────────────────────────────────────────────────
+ */
+
+/** 用真实发际线量出的三停，多数人的样子（76 张，标准差约 0.018） */
+export const COURT_TYPICAL = { upper: 0.3, middle: 0.335, lower: 0.36 } as const
+/** 比多数人多／少这么多才算「盛」或「薄」，约一个标准差 */
+export const COURT_DEV = 0.018
+
+/** 轮廓四项的人群中位数与标准差，供脸型与五形换算成「比多数人宽多少」 */
+export const CONTOUR_NORM = {
+  fw: { mid: 0.85, sd: 0.035 },
+  jc: { mid: 0.806, sd: 0.026 },
+  fc: { mid: 0.709, sd: 0.018 },
+  cr: { mid: 0.67, sd: 0.09 },
+} as const
 
 export const T = {
   /** 三停：修正后单停占比，理想各 1/3 */
@@ -88,21 +98,24 @@ export const T = {
   courtBalanceTol: 0.03,
 
   /** 五眼：脸宽 ÷ 单眼宽。规范脸 5.98（传统理想 5.0，实际人脸更宽） */
-  fiveEye: around(5.98, 0.08, 0.15),
+  fiveEye: { veryLo: 4.88, lo: 5.08, hi: 5.5, veryHi: 5.9 } satisfies BandSpec, // 人群
   /** 两眼间距 ÷ 单眼宽。规范脸 1.43（传统理想 1.0） */
-  innerGap: around(1.43, 0.08, 0.16),
+  innerGap: { veryLo: 1.11, lo: 1.2, hi: 1.37, veryHi: 1.47 } satisfies BandSpec, // 人群，上侧按东亚脸放宽
 
   /** 眉长（眉头→眉尾直线）÷ 同侧眼长。规范脸 1.74 */
-  browLen: around(1.74, 0.07, 0.15),
+  browLen: { veryLo: 1.56, lo: 1.62, hi: 1.73, veryHi: 1.82 } satisfies BandSpec, // 人群
   /** 「眉长过目」的判线：明显超过规范脸 */
-  browOverEye: 1.86,
+  browOverEye: 1.77,
   /** 眉弯曲度（矢高÷弦长）。实测 0.124/0.148，收窄至约 ±15%。CALIBRATE */
-  browCurve: { veryLo: 0.09, lo: 0.115, hi: 0.155, veryHi: 0.185 } satisfies BandSpec,
-  browStraight: 0.06,
-  browCrescentLo: 0.1,
-  browCrescentHi: 0.2,
+  browCurve: { veryLo: 0.14, lo: 0.149, hi: 0.167, veryHi: 0.192 } satisfies BandSpec, // 人群
+  browStraight: 0.135,
+  browCrescentLo: 0.162,
+  browCrescentHi: 0.22,
   /** 眉毛浓密度（眉区暗像素占比）。像素类指标，规范脸无参照，收窄至 ±15%。CALIBRATE */
-  browDensity: { veryLo: 0.28, lo: 0.36, hi: 0.49, veryHi: 0.6 } satisfies BandSpec,
+  browDensity: { veryLo: 0.17, lo: 0.242, hi: 0.31, veryHi: 0.355 } satisfies BandSpec, // 人群
+  /** 眉尾灰度标准差。人群 30 / 80 百分位，中间不下判断 */
+  browTailTidy: 0.08,
+  browTailLoose: 0.12,
   /**
    * 印堂宽 ÷ 单眼宽。
    *
@@ -118,18 +131,18 @@ export const T = {
    *
    * 现按本文件既定方法（以规范脸实测值为中和中心）重设中心，带宽不变。
    */
-  browGap: around(0.943, 0.08, 0.18),
+  browGap: { veryLo: 0.87, lo: 0.915, hi: 1.0, veryHi: 1.05 } satisfies BandSpec, // 人群
   /** 「印堂偏窄」的硬判线，沿用原来相对中心的位置（0.44/0.53 ≈ 0.83） */
-  browGapNarrow: 0.78,
+  browGapNarrow: 0.87,
 
   /** 眼纵横比 = 眼高 ÷ 眼长。规范脸 0.259 */
-  eyeAspect: around(0.259, 0.1, 0.22),
-  eyeRound: 0.32,
-  eyeNarrow: 0.23,
+  eyeAspect: { veryLo: 0.246, lo: 0.275, hi: 0.363, veryHi: 0.41 } satisfies BandSpec, // 人群
+  eyeRound: 0.39,
+  eyeNarrow: 0.262,
   /** 外眦上扬角（度）。规范脸 1.74°。角度是绝对量，不按比例缩放 */
-  canthalTilt: { veryLo: -4, lo: -1, hi: 5, veryHi: 8 } satisfies BandSpec,
-  canthalUp: 4,
-  canthalDown: -1.5,
+  canthalTilt: { veryLo: -0.6, lo: 1.1, hi: 4, veryHi: 7 } satisfies BandSpec, // 人群
+  canthalUp: 4.5,
+  canthalDown: -0.5,
   /** 巩膜暴露（三白眼判定）。CALIBRATE */
   scleraShow: 0.12,
 
@@ -143,15 +156,14 @@ export const T = {
    * 后果是凡是测过的人都判「眼神含蓄」，都拿到忌相「目光藏 —— 城府较深」，
    * 而贵格「目光清明」（需 ≥0.85）在解剖上几乎不可能达到。
    *
-   * 现按实测值重设中心并收窄。⚠️ N=2，仍是待校准项：
-   * 这一改只是把「人人城府深」换成一个能区分人的分布，不等于定案。
+   * 之后按 N=2 重设过一次；现改用 33 人实测的百分位（中位 0.73）。
    */
-  openness: around(0.588, 0.08, 0.18),
+  openness: { veryLo: 0.555, lo: 0.637, hi: 0.837, veryHi: 0.922 } satisfies BandSpec, // 人群
 
   /** 鼻长 ÷ IOD。规范脸 0.603 */
-  noseLen: around(0.603, 0.08, 0.16),
+  noseLen: { veryLo: 0.508, lo: 0.542, hi: 0.585, veryHi: 0.615 } satisfies BandSpec, // 人群
   /** 鼻翼宽 ÷ IOD。规范脸 0.402 */
-  alarWidth: around(0.402, 0.08, 0.16),
+  alarWidth: { veryLo: 0.43, lo: 0.447, hi: 0.495, veryHi: 0.54 } satisfies BandSpec, // 人群，上侧按东亚脸放宽
   alarFull: 0.434,
   /** 鼻梁偏移 ÷ IOD。规范脸 ≈0（中轴上），此项是「越小越直」，不用 around */
   /**
@@ -160,32 +172,32 @@ export const T = {
    */
   bridgeDeviation: { veryLo: 0.004, lo: 0.01, hi: 0.025, veryHi: 0.045 } satisfies BandSpec,
   /** 山根深度突出，已在 metrics 中归一化到 0–1。实测 0.47/0.57，收窄至 ±15%。CALIBRATE */
-  bridgeHeight: { veryLo: 0.36, lo: 0.44, hi: 0.60, veryHi: 0.68 } satisfies BandSpec,
+  bridgeHeight: { veryLo: 0.21, lo: 0.3, hi: 0.445, veryHi: 0.5 } satisfies BandSpec, // 人群，下侧按东亚脸放宽
   /** 准头饱满度 0–1。实测 0.41/0.61，收窄至 ±15%。CALIBRATE */
-  tipFullness: { veryLo: 0.39, lo: 0.46, hi: 0.62, veryHi: 0.71 } satisfies BandSpec,
+  tipFullness: { veryLo: 0.24, lo: 0.3, hi: 0.388, veryHi: 0.42 } satisfies BandSpec, // 人群，下侧按东亚脸放宽
   /** 鼻孔暴露占比。收窄至 ±15%。CALIBRATE */
   nostrilShow: { veryLo: 0.075, lo: 0.095, hi: 0.13, veryHi: 0.16 } satisfies BandSpec,
   nostrilHidden: 0.1,
   nostrilExposed: 0.22,
-  /** 鼻翼宽 ÷ 鼻长。规范脸 0.667 */
-  noseAspect: around(0.667, 0.1, 0.2),
+  /** 鼻翼宽 ÷ 鼻长 */
+  noseAspect: { veryLo: 0.71, lo: 0.77, hi: 0.87, veryHi: 0.94 } satisfies BandSpec, // 人群
 
-  /** 口宽 ÷ 鼻翼宽。规范脸 1.375 */
-  mouthAlar: around(1.375, 0.07, 0.14),
-  mouthWide: 1.47,
-  mouthNarrow: 1.28,
+  /** 口宽 ÷ 鼻翼宽。人群中位 1.248；同一人换张照片就变，见 limits.ts，目前不下判断 */
+  mouthAlar: { veryLo: 1.12, lo: 1.2, hi: 1.29, veryHi: 1.38 } satisfies BandSpec, // 人群
+  mouthWide: 1.29,
+  mouthNarrow: 1.2,
   /** 上下唇合计厚度 ÷ IOD。规范脸 0.159 */
-  lipThickness: around(0.159, 0.12, 0.25),
-  lipThick: 0.178,
-  lipThin: 0.14,
+  lipThickness: { veryLo: 0.109, lo: 0.155, hi: 0.207, veryHi: 0.237 } satisfies BandSpec, // 人群
+  lipThick: 0.207,
+  lipThin: 0.155,
   /** 口角上扬量 ÷ 口宽。规范脸接近 0（中性表情），保持绝对阈值 */
   cornerLift: { veryLo: -0.05, lo: -0.02, hi: 0.03, veryHi: 0.06 } satisfies BandSpec,
   cornerUp: 0.03,
   cornerDown: -0.03,
   /** 人中长 ÷ IOD。规范脸 0.148 */
-  philtrumLen: around(0.148, 0.1, 0.22),
-  philtrumLong: 0.163,
-  philtrumShort: 0.133,
+  philtrumLen: { veryLo: 0.148, lo: 0.17, hi: 0.203, veryHi: 0.222 } satisfies BandSpec, // 人群
+  philtrumLong: 0.203,
+  philtrumShort: 0.17,
 
   /**
    * 下颌角判线（度，越小越方硬）。
@@ -209,15 +221,15 @@ export const T = {
   /** 十二宫饱满度（明暗+z 推导，0–1）。收窄至 ±15%。CALIBRATE */
   palaceFullness: { veryLo: 0.36, lo: 0.44, hi: 0.60, veryHi: 0.68 } satisfies BandSpec,
   /** 田宅宫：眉眼间距 ÷ 单眼宽。规范脸 0.498 */
-  tianzhai: around(0.498, 0.12, 0.25),
+  tianzhai: { veryLo: 0.237, lo: 0.292, hi: 0.47, veryHi: 0.55 } satisfies BandSpec, // 人群，上侧按东亚脸放宽
 
   /**
    * 卧蚕 / 泪堂（男女宫）。明暗起伏推断，受光照方向影响大，CALIBRATE
    * ridge：亮脊与其下暗沟的落差；hollow：眼下带比颊部暗多少
    */
   woCanRidge: { veryLo: 0.095, lo: 0.11, hi: 0.15, veryHi: 0.18 } satisfies BandSpec,
-  woCanFull: 0.17,
-  tearTroughHollow: 0.14,
+  woCanFull: 0.1, // 人群约前 7%
+  tearTroughHollow: 0.36, // 人群约前 15%
   /** 相对同脸平颊起伏的倍数。有基线时以它为准 —— 绝对值里混着光照方向 */
   woCanRidgeRatio: 1.8,
 
@@ -226,9 +238,11 @@ export const T = {
    * 两者都过线才算「法令深长」—— 只深不连多半是鼻侧阴影，CALIBRATE
    */
   nasolabial: { veryLo: 0.075, lo: 0.085, hi: 0.115, veryHi: 0.14 } satisfies BandSpec,
-  nasolabialDeep: 0.13,
-  nasolabialFaint: 0.07,
-  nasolabialContinuity: 0.5,
+  nasolabialDeep: 0.15,
+  nasolabialFaint: 0.06,
+  nasolabialContinuity: 0.6,
+  /** 笑的时候人人都有法令。深到这个程度才不是笑出来的 */
+  nasolabialDeepSmiling: 0.3,
   /** 相对同脸平颊纹理的倍数。有基线时以它为准，绝对深度退为兜底 */
   nasolabialDeepRatio: 2.2,
   nasolabialFaintRatio: 1.3,

@@ -74,6 +74,7 @@ export function checkPhoto({ kind, img, landmarks, pose, blendshapes, cutOff }: 
   const { quality, qualityFactor } = assessQuality({
     img,
     subjectWidthPx: narrow ? Math.max(w, h) : w,
+    ...(front ? { subjectBox: { x0: Math.min(...xs), y0: Math.min(...ys), x1: Math.max(...xs), y1: Math.max(...ys) } } : {}),
     // 侧面照本来就该偏转，姿态与表情只对正面照有意义
     ...(front && pose ? { pose } : {}),
     ...(front && blendshapes ? { blendshapes } : {}),
