@@ -14,6 +14,7 @@
 
 import type { P2 } from '@/core/geom'
 import { valleyResponse } from '@/cv/ridge'
+import { EXTRAS } from './extras'
 
 export type MainLine = '生命线' | '智慧线' | '感情线'
 export const MAIN_LINES: MainLine[] = ['生命线', '智慧线', '感情线']
@@ -53,8 +54,16 @@ export interface TracedLine {
   coverage: number
 }
 
+/** 三大主线以外的一条：描到的样子与清楚程度 */
+export interface TracedExtra {
+  id: string
+  points: P2[]
+  clarity: number
+}
+
 export interface PalmTrace {
   lines: TracedLine[]
+  extras: TracedExtra[]
   /** 暗谷响应 0–1 */
   response: Float32Array
 }
@@ -199,10 +208,27 @@ function depthAlong(g: Float32Array, w: number, h: number, pts: P2[]): number {
 /** 暗到这个程度才算看得清 */
 const DEPTH = 0.012
 
-function traceOne(name: MainLine, R: Float32Array, gray: Float32Array, w: number, h: number, avoid: P2[][]): TracedLine {
-  const axis = resample(TEMPLATE[name], STEPS, w, h)
-  const out = Math.round(REACH[name].out * w)
-  const inn = Math.round(REACH[name].in * w)
+interface Course {
+  name: string
+  path: P2[]
+  out: number
+  in: number
+  trim: number
+  /** 至少留下多长才算一条 */
+  keep: number
+  /** 细纹常与主线相交：从上面跨过去可以，沿着走不行 */
+  cross?: boolean
+}
+
+const main = (name: MainLine): Course => ({
+  name, path: TEMPLATE[name], out: REACH[name].out, in: REACH[name].in, trim: TRIM[name], keep: 0.5,
+})
+
+function traceOne(course: Course, R: Float32Array, gray: Float32Array, w: number, h: number, avoid: Uint8Array) {
+  const name = course.name
+  const axis = resample(course.path, STEPS, w, h)
+  const out = Math.round(course.out * w)
+  const inn = Math.round(course.in * w)
   const K = out + inn + 1
   const gain = new Float32Array(STEPS * K)
   for (let i = 0; i < STEPS; i++) {
@@ -214,7 +240,7 @@ function traceOne(name: MainLine, R: Float32Array, gray: Float32Array, w: number
       const yi = Math.round(y)
       let v = xi >= 0 && yi >= 0 && xi < w && yi < h ? R[yi * w + xi] : 0
       // 已经认给别的线的地方不许再用
-      if (avoid.some((l) => l.some((q) => Math.hypot(q.x - x, q.y - y) < w * 0.022))) v = -0.5
+      if (xi >= 0 && yi >= 0 && xi < w && yi < h && avoid[yi * w + xi]) v = course.cross ? Math.min(v, 0.15) : -0.5
       // 前段还挨着智慧线，放开了会被它带走；过了虎口才往外放
       const lim = name === '生命线' ? w * (0.09 + 0.08 * Math.min(1, Math.max(0, (i / STEPS - 0.3) / 0.25))) : out
       if (-o > lim) v = -1
@@ -257,7 +283,7 @@ function traceOne(name: MainLine, R: Float32Array, gray: Float32Array, w: number
       }
     return m
   })
-  const e = trimEnd(val, TRIM[name])
+  const e = trimEnd(val, course.trim, course.keep)
   const kept = val.slice(0, e + 1)
   const points = relax(pts.slice(0, e + 1))
   const seen = Math.min(1, Math.max(0, depthAlong(gray, w, h, points) / DEPTH))
@@ -276,14 +302,14 @@ const TRIM: Record<MainLine, number> = { 生命线: 0.62, 智慧线: 0.7, 感情
  * 只裁末端：起点在掌缘，各人差不多，而且那里细纹多，裁起点只会裁错。
  * 末端留到「响应减去门槛」累加最大的地方；至少留下一半，再短就交给用户拖。
  */
-function trimEnd(v: number[], floor: number): number {
+function trimEnd(v: number[], floor: number, keep: number): number {
   let sum = 0
   let best = -1e9
   let end = v.length - 1
   for (let i = 0; i < v.length; i++) {
     const a = v.slice(Math.max(0, i - 4), i + 5)
     sum += a.reduce((x, y) => x + y, 0) / a.length - floor
-    if (i >= v.length * 0.5 && sum > best) {
+    if (i >= v.length * keep && sum > best) {
       best = sum
       end = i
     }
@@ -299,13 +325,34 @@ function relax(p: P2[]): P2[] {
   })
 }
 
+/** 已经认给别的线的地方，连同两旁一小圈 */
+function near(lines: P2[][], w: number, h: number): Uint8Array {
+  const out = new Uint8Array(w * h)
+  const r = Math.round(w * 0.022)
+  for (const l of lines)
+    for (const p of l)
+      for (let y = Math.max(0, Math.round(p.y) - r); y <= Math.min(h - 1, Math.round(p.y) + r); y++)
+        for (let x = Math.max(0, Math.round(p.x) - r); x <= Math.min(w - 1, Math.round(p.x) + r); x++)
+          if (Math.hypot(x - p.x, y - p.y) < r) out[y * w + x] = 1
+  return out
+}
+
 export function tracePalm(img: ImageData): PalmTrace {
   const { width: w, height: h, data } = img
   const gray = new Float32Array(w * h)
   for (let i = 0; i < gray.length; i++) gray[i] = data[i * 4 + 1]
   const R = valleyResponse(gray, w, h, palmMask(img))
-  const life = traceOne('生命线', R, gray, w, h, [])
-  const head = traceOne('智慧线', R, gray, w, h, [life.points.filter((p) => p.x > w * 0.36)])
-  const heart = traceOne('感情线', R, gray, w, h, [head.points])
-  return { lines: [life, head, heart], response: R }
+  const life = { ...traceOne(main('生命线'), R, gray, w, h, near([], w, h)), name: '生命线' as const }
+  const head = { ...traceOne(main('智慧线'), R, gray, w, h, near([life.points.filter((p) => p.x > w * 0.36)], w, h)), name: '智慧线' as const }
+  const heart = { ...traceOne(main('感情线'), R, gray, w, h, near([head.points], w, h)), name: '感情线' as const }
+  // 三条主线占了的地方不再认成别的
+  const taken = near([life.points, head.points, heart.points], w, h)
+  const extras = EXTRAS.map((e) => {
+    if (!e.reach) return { id: e.id, points: e.path.map((p) => ({ x: p.x * w, y: p.y * h })), clarity: 0 }
+    const t = traceOne({ name: e.name, path: e.path, out: e.reach, in: e.reach, trim: 0.62, keep: e.id === 'fate' ? 0.4 : 0.6, cross: true }, R, gray, w, h, taken)
+    return { id: e.id, points: t.points, clarity: t.clarity }
+  })
+  return { lines: [life, head, heart], extras, response: R }
 }
+
+export const inkOf = (response: Float32Array): Uint8Array => Uint8Array.from(response, (v) => v * 255)

@@ -169,7 +169,6 @@ const HAND_WEIGHTS: WeightMap = {
   'hand.line.head.length': { 才智思辨: 2 },
   'hand.line.gap': { 气度格局: 3 },
   'hand.said.simian': { 执行意志: 3 },
-  'hand.said.fate': { 执行意志: 3, 气度格局: 1 },
   'hand.said.apart': { 执行意志: 1 },
   'hand.line.heart': { 人际情感: 3 },
   'hand.line.fate': { 执行意志: 3, 气度格局: 1 },

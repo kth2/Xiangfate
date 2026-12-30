@@ -123,7 +123,7 @@ it('图上每个号都有断语', () => {
   const out = applyHandRules({
     m: { palmAspect: 0.63, fingerPalmRatio: 0.85, pinkyReach: -0.14, tilt: 4 },
     lines,
-    said: { simian: false, fate: false, apart: false },
+    said: { simian: false, apart: false, extras: [] },
     qualityFactor: 0.9,
     detectorScore: 0.95,
     dominantHand: 'right',

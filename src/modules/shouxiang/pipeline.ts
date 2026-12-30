@@ -20,8 +20,8 @@ import { extractPalmLines } from '@/workers/palmline.client'
 import { computeHandMetrics } from './metrics'
 import { normalizePalm } from './normalize'
 import { palmTraits } from './palmlines'
-import { acceptedLines, proposePalmReview, type PalmReview } from './review'
-import { applyHandRules } from './rules'
+import { acceptedLines, proposePalmReview, saidExtras, type PalmReview } from './review'
+import { applyHandRules, type HandSaid } from './rules'
 import type { TracedLine } from './trace'
 
 export interface HandShot {
@@ -40,6 +40,8 @@ export interface BuildHandInput {
 export interface PalmAnalysis {
   normalized: ImageData
   traced: TracedLine[]
+  /** 显影：每个像素有多像掌纹，0–255 */
+  ink: Uint8Array
   /** 原图 → 标准画布。报告页要用它的逆把描线映回原照片 */
   H: Matrix3
   mirrored: boolean
@@ -60,10 +62,10 @@ export async function analyzePalm(
   const { image, H, mirrored } = normalizePalm(src, detection.landmarks as P3[], label)
   const [w, i5, i17] = [0, 5, 17].map((i) => detection.landmarks[i])
   const cross = (i5.x - w.x) * (i17.y - w.y) - (i5.y - w.y) * (i17.x - w.x)
-  const { lines, ms } = await extractPalmLines(image)
+  const { lines, extras, ink, ms } = await extractPalmLines(image)
   return {
-    analysis: { normalized: image, traced: lines, H, mirrored, thumbRight: cross < 0, srcWidth: src.width, srcHeight: src.height, ms },
-    review: proposePalmReview(lines, label === 'Left' ? 'left' : 'right'),
+    analysis: { normalized: image, traced: lines, ink, H, mirrored, thumbRight: cross < 0, srcWidth: src.width, srcHeight: src.height, ms },
+    review: proposePalmReview(lines, label === 'Left' ? 'left' : 'right', extras),
   }
 }
 
@@ -113,11 +115,11 @@ export function buildShouxiangEnvelope(input: BuildHandInput): AnalysisEnvelope 
   const { features, unavailable, derived } = applyHandRules({
     m,
     lines,
-    said: main.review,
+    said: saidOf(main.review),
     qualityFactor,
     detectorScore: main.detection.detectorScore,
     dominantHand: input.dominantHand ?? null,
-    other: other && { lines: acceptedLines(other.review), said: other.review },
+    other: other && { lines: acceptedLines(other.review), said: saidOf(other.review) },
     // 主看的那只排第一，再加照片时要认得是哪只手
     handsCaptured: [main.review.side, ...handsCaptured.filter((s) => s !== main.review.side)],
   })
@@ -147,6 +149,8 @@ export function buildShouxiangEnvelope(input: BuildHandInput): AnalysisEnvelope 
     policy: { disclaimerRequired: true, forbidTopics: [...DEFAULT_FORBID_TOPICS] },
   }
 }
+
+export const saidOf = (r: PalmReview): HandSaid => ({ simian: r.simian, apart: r.apart, extras: saidExtras(r).map((e) => e.id) })
 
 const TRAIT_NAME: Record<string, string> = {
   lifeEnd: '生命线末端',

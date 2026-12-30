@@ -2,7 +2,7 @@
 
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
-vi.mock('@/modules/shouxiang/trace', () => ({ tracePalm: vi.fn(() => ({ lines: [{ name: '生命线' }] })) }))
+vi.mock('@/modules/shouxiang/trace', () => ({ tracePalm: vi.fn(() => ({ lines: [{ name: '生命线' }], extras: [], response: [] })), inkOf: () => new Uint8Array() }))
 
 const image = {} as ImageData
 let made = 0
@@ -36,7 +36,7 @@ it('线程加载失败：改在页面上算；下一次会重新起线程', asyn
   behave = (w) => queueMicrotask(() => w.onerror?.())
   expect((await extractPalmLines(image)).lines).toHaveLength(1)
   behave = (w, id) => queueMicrotask(() => w.onmessage?.({ data: { id, ok: true, lines: [], ms: 5 } }))
-  expect(await extractPalmLines(image)).toEqual({ lines: [], ms: 5 })
+  expect(await extractPalmLines(image)).toMatchObject({ lines: [], ms: 5 })
   expect(made).toBe(2)
 })
 
@@ -44,6 +44,6 @@ it('线程没有回应：到时限就改在页面上算', async () => {
   const { extractPalmLines } = await import('../palmline.client')
   behave = () => {}
   const r = extractPalmLines(image)
-  await vi.advanceTimersByTimeAsync(9000)
+  await vi.advanceTimersByTimeAsync(13000)
   expect((await r).lines).toHaveLength(1)
 })

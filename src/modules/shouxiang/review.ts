@@ -3,7 +3,8 @@
 import type { P2 } from '@/core/geom'
 import { CANVAS } from './landmarks'
 import { measureLine, type PalmLines } from './palmlines'
-import { smooth, TEMPLATE, type MainLine, type TracedLine } from './trace'
+import { EXTRAS } from './extras'
+import { smooth, TEMPLATE, type MainLine, type TracedExtra, type TracedLine } from './trace'
 import { T } from './thresholds'
 
 export interface ReviewLine {
@@ -14,16 +15,23 @@ export interface ReviewLine {
   off: boolean
 }
 
+export interface ReviewExtra {
+  points: P2[]
+  clarity: number
+  on: boolean
+}
+
 export interface PalmReview {
   side: 'left' | 'right'
   lines: Record<MainLine, ReviewLine>
-  /** 下面三样照片难判，人一眼就知道，所以由人来点 */
+  /** 三大主线以外的纹。on 由人来定，机器只说「像是有」 */
+  extras: Record<string, ReviewExtra>
+  /** 这两样照片难判，人一眼就知道，所以由人来点 */
   simian: boolean
-  fate: boolean
   apart: boolean
 }
 
-export function proposePalmReview(lines: TracedLine[], side: 'left' | 'right'): PalmReview {
+export function proposePalmReview(lines: TracedLine[], side: 'left' | 'right', traced: TracedExtra[] = []): PalmReview {
   const one = (name: MainLine): ReviewLine => {
     const l = lines.find((x) => x.name === name)
     return l
@@ -33,8 +41,16 @@ export function proposePalmReview(lines: TracedLine[], side: 'left' | 'right'): 
   return {
     side,
     lines: { 生命线: one('生命线'), 智慧线: one('智慧线'), 感情线: one('感情线') },
+    extras: Object.fromEntries(
+      EXTRAS.map((e) => {
+        const t = traced.find((x) => x.id === e.id)
+        const seen = t && t.clarity >= T.extra
+        // 没描清的，摆在它该在的位置，好让人知道去哪里找
+        const guide = e.path.map((p) => ({ x: p.x * CANVAS.W, y: p.y * CANVAS.H }))
+        return [e.id, { points: seen ? t.points : e.id === 'cross' ? guide : smooth(guide), clarity: t?.clarity ?? 0, on: false }]
+      }),
+    ),
     simian: false,
-    fate: false,
     apart: false,
   }
 }
@@ -64,3 +80,6 @@ export function acceptedLines(r: PalmReview): PalmLines {
   }
   return out
 }
+
+/** 用户点了「有」的那些 */
+export const saidExtras = (r: PalmReview) => EXTRAS.filter((e) => r.extras[e.id]?.on)
