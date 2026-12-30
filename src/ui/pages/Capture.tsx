@@ -168,6 +168,12 @@ export function Capture() {
     }
   }, [addTo])
 
+  // 报告页先取来备着。取不到说明这是旧版本，会自动刷新 ——
+  // 宁可现在刷，也不要等人拍完照才刷，那样照片就白拍了
+  useEffect(() => {
+    void import('./Report').catch(() => {})
+  }, [])
+
   const start = useAnalysis((s) => s.start)
   const setEnvelope = useAnalysis((s) => s.setEnvelope)
   const setPalmOverlays = useAnalysis((s) => s.setPalmOverlays)
