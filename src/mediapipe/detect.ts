@@ -35,7 +35,7 @@ export class NoSubjectError extends Error {
   constructor(detector: DetectorKind) {
     super(
       detector === 'face'
-        ? '没找到人脸，换一张试试'
+        ? '没认出脸。正对镜头、离手机约一臂远、光线亮一点再拍；口罩、墨镜或手挡住脸也会认不出'
         : detector === 'hand'
           ? '没找到手掌，确认掌心正对镜头'
           : '没找到人像，确认全身在画面里',
@@ -52,6 +52,7 @@ export async function detect(
 ): Promise<DetectResult> {
   const det = await getDetector(kind, onProgress)
 
+  // 单次直检，开发用的校验页走这里。拍照流程走 faceFinder，那边会逐步加码
   if (kind === 'face') {
     const r = (det as import('@mediapipe/tasks-vision').FaceLandmarker).detect(bitmap)
     const lm = r.faceLandmarks?.[0]
@@ -113,9 +114,12 @@ export function eulerFromMatrix(m: number[]): { yaw: number; pitch: number; roll
   const r21 = m[6]
   const r22 = m[10]
 
-  const pitch = Math.atan2(-r20, Math.hypot(r21, r22))
-  const yaw = Math.atan2(r10, r00)
-  const roll = Math.atan2(r21, r22)
+  // R = Rz(roll)·Ry(yaw)·Rx(pitch)：x 向右、y 向上、z 朝镜头。
+  // 这三行的名字曾经整个错位 —— 头歪 30° 报成「左右偏转 30°」，
+  // 低头报成「侧倾」，门槛也跟着用错。见 __tests__/euler.test.ts
+  const yaw = Math.atan2(-r20, Math.hypot(r21, r22))
+  const pitch = Math.atan2(r21, r22)
+  const roll = Math.atan2(r10, r00)
 
   const deg = (rad: number) => Math.round((rad * 180) / Math.PI * 10) / 10
   return { yaw: deg(yaw), pitch: deg(pitch), roll: deg(roll) }

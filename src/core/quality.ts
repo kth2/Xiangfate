@@ -31,7 +31,8 @@ export const THRESH = {
   harshL: 85,
   /** 面部姿态角上限（度） */
   yaw: 15,
-  pitch: 12,
+  /** 手持自拍普遍略高或略低十来度，12 会把大多数人判成不端正 */
+  pitch: 15,
   roll: 10,
   /** 表情：blendshape 分数上限 */
   smile: 0.3,

@@ -130,7 +130,7 @@ export const TYPE_SPECS: Record<AnalysisType, TypeSpec> = {
         kind: 'profile',
         title: '再拍一张侧面照',
         tips: [
-          '完整的侧脸，别转过头也别只转一点',
+          '往一边转大半张脸，还看得见另一边的眉毛就停',
           '把头发别到耳后，露出耳朵和鬓角',
           '侧面照用来看头部前后径，没有它判断不了头型',
         ],

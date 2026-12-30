@@ -25,32 +25,61 @@ export interface LoadedImage {
  *   2. 重绘剥离全部 EXIF
  *   3. 长边超过 MAX_EDGE 时等比缩放
  */
-export async function loadImageFile(file: File): Promise<LoadedImage> {
-  if (!file.type.startsWith('image/')) {
+export async function loadImageFile(file: File, maxEdge = MAX_EDGE): Promise<LoadedImage> {
+  // 部分安卓相册给的 type 是空串，光看它会把正常照片拒掉
+  const isHeic = /hei[cf]/i.test(file.type) || /\.hei[cf]$/i.test(file.name)
+  if (file.type && !file.type.startsWith('image/')) {
     throw new Error('这不是一张图片')
   }
 
-  // imageOrientation: 'from-image' 让浏览器按 EXIF 自动摆正
-  let src: ImageBitmap
-  try {
-    src = await createImageBitmap(file, { imageOrientation: 'from-image' })
-  } catch {
-    throw new Error('图片读不出来，换一张试试')
-  }
+  const src = await decode(file).catch(() => {
+    throw new Error(
+      isHeic
+        ? '这张是 HEIC 格式，当前浏览器打不开。直接用上面的相机拍，或把照片截个图再选'
+        : '图片读不出来，换一张试试',
+    )
+  })
 
-  const scale = Math.min(1, MAX_EDGE / Math.max(src.width, src.height))
+  const scale = Math.min(1, maxEdge / Math.max(src.width, src.height))
   const width = Math.round(src.width * scale)
   const height = Math.round(src.height * scale)
 
   // 重绘到 canvas —— 这一步同时完成缩放与 EXIF 剥离
   const { canvas, ctx } = makeCanvas2D(width, height)
   ctx.drawImage(src, 0, 0, width, height)
-  src.close()
+  if ('close' in src) src.close()
 
   const bitmap = await createImageBitmap(canvas as never)
   const previewUrl = await canvasToObjectUrl(canvas)
 
   return { bitmap, width, height, previewUrl }
+}
+
+/**
+ * 先走 createImageBitmap（按 EXIF 摆正），不行再退回 <img>。
+ * 旧 Safari 不认第二个参数、大图解码失败、HEIC 只有 <img> 能开，都靠后者兜住。
+ */
+async function decode(file: File): Promise<ImageBitmap | HTMLImageElement> {
+  try {
+    return await createImageBitmap(file, { imageOrientation: 'from-image' })
+  } catch {
+    const url = URL.createObjectURL(file)
+    try {
+      const img = new Image()
+      img.src = url
+      await img.decode()
+      return img
+    } finally {
+      URL.revokeObjectURL(url)
+    }
+  }
+}
+
+/** 位图 → 预览地址。找脸时会摆正、裁切，预览要跟着换成同一张 */
+export async function bitmapPreview(bitmap: ImageBitmap): Promise<string> {
+  const { canvas, ctx } = makeCanvas2D(bitmap.width, bitmap.height)
+  ctx.drawImage(bitmap, 0, 0)
+  return canvasToObjectUrl(canvas)
 }
 
 /**
@@ -92,14 +121,14 @@ export async function captureVideoBurst(
   return { bitmaps, previewUrl, width, height }
 }
 
-type AnyCanvas = HTMLCanvasElement | OffscreenCanvas
+export type AnyCanvas = HTMLCanvasElement | OffscreenCanvas
 type Any2D = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D
 
 /**
  * OffscreenCanvas 优先（不占 DOM、可进 Worker），不支持时回落 <canvas>。
  * 两者的 getContext('2d') 返回类型不同，这里统一收窄一次，调用方不必各自处理。
  */
-function makeCanvas2D(
+export function makeCanvas2D(
   w: number,
   h: number,
   opts?: CanvasRenderingContext2DSettings,

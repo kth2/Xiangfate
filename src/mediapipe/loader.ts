@@ -34,7 +34,7 @@ export interface LoadProgress {
   detector: DetectorKind
   /** 0–1；无法获知总长度时为 null（走的是不确定进度条） */
   ratio: number | null
-  phase: 'wasm' | 'model' | 'init' | 'done'
+  phase: 'wasm' | 'model' | 'init' | 'done' | 'search'
 }
 
 export type ProgressHandler = (p: LoadProgress) => void
@@ -135,7 +135,9 @@ async function create(
   onProgress?.({ detector: kind, ratio: 1, phase: 'init' })
 
   // GPU 优先；不支持时回落 CPU（部分安卓 WebView / 老 iOS）
-  const delegate = (await supportsWebGL2()) ? 'GPU' : 'CPU'
+  // 人脸固定走 CPU：单张照片一次约 0.1 秒，用不上 GPU；
+  // 而 GPU 首次要编译着色器（实测多等几秒），部分手机显卡精度不足还会直接漏检
+  const delegate = kind !== 'face' && (await supportsWebGL2()) ? 'GPU' : 'CPU'
   const baseOptions = { modelAssetBuffer: modelBuffer, delegate } as const
 
   let detector: Detector
@@ -144,7 +146,8 @@ async function create(
       detector = await vision.FaceLandmarker.createFromOptions(fileset as never, {
         baseOptions,
         runningMode: 'IMAGE',
-        numFaces: 1,
+        // 多看几张再挑主角 —— 只要一张时，它给的未必是离镜头最近的那位
+        numFaces: 3,
         // 面相需要虹膜点（468–477）判断眼神清明，以及姿态矩阵做质量门控
         outputFaceBlendshapes: true,
         outputFacialTransformationMatrixes: true,
