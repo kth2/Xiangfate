@@ -17,6 +17,11 @@ import { VerdictList } from '../components/VerdictList'
 import { DigestCard } from '../components/DigestCard'
 import { ConfigurationList } from '../components/ConfigurationList'
 import { PalmChart } from '../components/PalmChart'
+import { FaceMap } from '../components/FaceMap'
+import { Judgements, YearLuck } from '../components/MasterReading'
+import { judge, opening } from '@/modules/mianxiang/master'
+import { PhotosCard } from '../components/PhotosCard'
+import { combinePhotos } from '@/modules/mianxiang/combine'
 
 /**
  * local = 本地结果已经有了，AI 解读还没生成。
@@ -62,6 +67,9 @@ export function Report() {
   const [askError, setAskError] = useState<string | null>(null)
   const [tab, setTab] = useState<'read' | 'basis'>('read')
   const [label, setLabel] = useState('')
+  /** 每张照片各自的结果。空 = 没存进往迹，也就没法再加 */
+  const [photos, setPhotos] = useState<AnalysisEnvelope[]>([])
+  const [checks, setChecks] = useState<Record<number, boolean>>({})
   const [toast, setToast] = useState<string | null>(null)
 
   const sessionRef = useRef<AnalysisSession | null>(null)
@@ -129,6 +137,8 @@ export function Report() {
         return
       }
       setEnvelope(rec.envelope)
+      setPhotos(rec.photos ?? [rec.envelope])
+      setChecks(rec.checks ?? {})
       setReport(rec.report)
       setLabel(rec.label ?? '')
       setFollowUps(rec.followUps.map((f) => ({ question: f.question, answer: f.answer })))
@@ -281,6 +291,44 @@ export function Report() {
     }
   }
 
+  function setBirthYear(birthYear: number | undefined) {
+    if (!envelope) return
+    const put = (e: AnalysisEnvelope) => ({ ...e, subject: { ...e.subject, birthYear } })
+    // 合看以第一张为底，两处都要写，不然去掉一张就丢了
+    const nextPhotos = photos.map((p, i) => (i === 0 ? put(p) : p))
+    const next = put(envelope)
+    setEnvelope(next)
+    setPhotos(nextPhotos)
+    setChecks({})
+    void updateRecord(envelope.analysisId, {
+      envelope: next,
+      checks: {},
+      ...(nextPhotos.length > 1 && { photos: nextPhotos }),
+    }).catch(() => {})
+  }
+
+  /** 加错人、加了张糊的，都得能退回去 */
+  async function dropLastPhoto() {
+    if (!envelope || photos.length < 2) return
+    abortRef.current?.abort()
+    const rest = photos.slice(0, -1)
+    const merged = combinePhotos(rest)
+    try {
+      await updateRecord(envelope.analysisId, { envelope: merged, photos: rest, report: '' })
+    } catch {
+      setToast('没有改成功，再试一次')
+      return
+    }
+    // 解读是照原来几张写的，结论变了就不能再留
+    sessionRef.current = null
+    autoTriedRef.current = true
+    setPhotos(rest)
+    setEnvelope(merged)
+    setReport('')
+    setStage('local')
+    setToast(`已去掉，现在看的是 ${rest.length} 张`)
+  }
+
   const digest = useMemo(() => (envelope ? buildDigest(envelope) : null), [envelope])
 
   useEffect(() => {
@@ -292,7 +340,14 @@ export function Report() {
   async function onShare(mode: 'share' | 'copy') {
     if (!envelope) return
     const title = [label.trim(), spec?.name].filter(Boolean).join(' · ')
-    const text = buildShareText({ title, envelope, report, disclaimer: SHORT_DISCLAIMER })
+    const extra =
+      envelope.analysisType === 'mianxiang'
+        ? [
+            `直断\n${opening(envelope)}`,
+            ...judge(envelope).map((j) => `· ${j.topic}：${j.lines.map((l) => l.say).join('；')}`),
+          ].join('\n')
+        : undefined
+    const text = buildShareText({ title, envelope, report, disclaimer: SHORT_DISCLAIMER, extra })
     try {
       if (mode === 'share') await navigator.share({ title, text })
       else {
@@ -330,6 +385,23 @@ export function Report() {
 
   const busy = stage === 'streaming' || stage === 'regenerating'
   const canShare = typeof navigator.share === 'function'
+  const faceCards = (
+    <>
+      <Judgements envelope={envelope} />
+      <YearLuck
+        envelope={envelope}
+        birthYear={envelope.subject?.birthYear}
+        checks={checks}
+        onBirthYear={setBirthYear}
+        onCheck={(from, ok) => {
+          const next = { ...checks, [from]: ok }
+          setChecks(next)
+          void updateRecord(envelope.analysisId, { checks: next }).catch(() => {})
+        }}
+      />
+      <FaceMap envelope={envelope} />
+    </>
+  )
 
   return (
     <div className="page px-5 pt-8 pb-16">
@@ -345,21 +417,15 @@ export function Report() {
       <p className="mt-4 text-center text-[13px] text-subtle">{BANNER}</p>
 
       <div className="mt-4 flex flex-col gap-4">
-        <input
-          value={label}
-          onChange={(e) => {
-            // 边打边存：等失焦再存的话，打完直接刷新或切走就丢了
-            setLabel(e.target.value)
-            void updateRecord(envelope.analysisId, { label: e.target.value.trim() }).catch(() => {})
-          }}
-          maxLength={20}
-          aria-label="给这份记录起个名字"
-          placeholder="起个名字，方便以后找，比如「我 · 冬天」"
-          className="w-full border-b bg-transparent py-2.5 outline-none"
-          style={{ borderColor: 'var(--line-strong)' }}
-        />
+        <DigestCard digest={digest} tips={retakeTips(envelope)} photos={envelope.capture.photos} brief={envelope.analysisType === 'mianxiang'} />
 
-        <DigestCard digest={digest} tips={retakeTips(envelope)} />
+        {envelope.analysisType === 'mianxiang' && photos.length > 0 && (
+          <PhotosCard
+            recordId={envelope.analysisId}
+            count={photos.length}
+            onUndo={() => void dropLastPhoto()}
+          />
+        )}
 
         <div ref={tabsRef} role="tablist" aria-label="报告内容" className="grid grid-cols-2 border-b" style={{ borderColor: 'var(--line)' }}>
           {(
@@ -433,12 +499,19 @@ export function Report() {
         {/* ---- 没有 AI 解读时：本地结果照样能看，并说清楚下一步 ---- */}
         {stage === 'local' && (
           <>
-            {envelope.configurations && <ConfigurationList data={envelope.configurations} />}
-            <VerdictList features={envelope.features} />
+            {envelope.analysisType === 'mianxiang' ? (
+              // 相书原句都在「依据」里，这里只放看得懂的
+              faceCards
+            ) : (
+              <>
+                {envelope.configurations && <ConfigurationList data={envelope.configurations} />}
+                <VerdictList features={envelope.features} />
+              </>
+            )}
             <section className="card p-5" style={{ borderColor: 'var(--line-strong)' }}>
               <h2 className="font-title text-[17px] tracking-[0.06em]">想要一篇连贯的解读？</h2>
               <p className="mt-2 text-[14px] leading-relaxed text-muted">
-                上面是按相书逐条查出来的，已经存进往迹。
+                上面是照相书查出来的，已经存进往迹。
                 {configured
                   ? '再让 AI 把它们串起来讲，还能接着追问。'
                   : '接上 AI 之后，能把它们串起来讲，还能接着追问。只需设置一次，这份结果会留着。'}
@@ -536,6 +609,8 @@ export function Report() {
           )}
         </section>
         )}
+
+        {stage !== 'local' && envelope.analysisType === 'mianxiang' && faceCards}
 
         <ScoreCardView
           scorecard={envelope.scorecard}
@@ -645,6 +720,20 @@ export function Report() {
         </div>
 
         {!busy && (
+          <>
+        <input
+            value={label}
+            onChange={(e) => {
+              // 边打边存：等失焦再存的话，打完直接刷新或切走就丢了
+              setLabel(e.target.value)
+              void updateRecord(envelope.analysisId, { label: e.target.value.trim() }).catch(() => {})
+            }}
+            maxLength={20}
+            aria-label="给这份记录起个名字"
+            placeholder="起个名字，方便以后找，比如「我 · 冬天」"
+            className="w-full border-b bg-transparent py-2.5 outline-none"
+            style={{ borderColor: 'var(--line-strong)' }}
+          />
           <div className="flex gap-3">
             {canShare && (
               <button type="button" onClick={() => void onShare('share')} className="btn-outline h-12 flex-1 text-[15px]">
@@ -655,6 +744,7 @@ export function Report() {
               复制全文
             </button>
           </div>
+          </>
         )}
 
         {/* ---- 免责声明：由 App 渲染，不经过 AI ---- */}

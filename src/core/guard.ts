@@ -10,6 +10,7 @@
 
 import {
   BANNED_TIME_PREDICTION,
+  CONCRETE_EVENT,
   CATEGORY_ACTION,
   CRISIS_KEYWORDS,
   LENGTH,
@@ -229,7 +230,8 @@ function scanSentence(s: string, unavailableLabels: string[]): GuardHit | null {
       }
     }
   }
-  if (BANNED_TIME_PREDICTION.test(s)) {
+  // 「流年行至……」是规则给的大势，不是模型自己编的哪年出什么事
+  if (BANNED_TIME_PREDICTION.test(s) && !(/流年|行运/.test(s) && !CONCRETE_EVENT.test(s))) {
     return { category: 'time', token: '具体时间预测', action: CATEGORY_ACTION.time }
   }
   for (const label of unavailableLabels) {

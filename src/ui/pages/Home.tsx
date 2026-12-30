@@ -9,6 +9,9 @@ import { useIsConfigured } from '@/store/settings.store'
 import { Seal } from '../components/Seal'
 import { TypeGlyph } from '../components/TypeGlyph'
 
+const face = TYPE_SPECS.mianxiang
+const OTHERS = ALL_TYPES.filter((t) => t !== 'mianxiang')
+
 export function Home() {
   const navigate = useNavigate()
   const start = useAnalysis((s) => s.start)
@@ -101,49 +104,53 @@ export function Home() {
         </Link>
       )}
 
-      <p className="mb-5 text-[14px] leading-relaxed text-muted">想看哪一相？</p>
+      <button
+        type="button"
+        onClick={() => onPick(face)}
+        className="card flex w-full flex-col items-center px-6 pt-7 pb-6 text-center transition-transform active:scale-[0.99]"
+        style={{ borderColor: 'var(--line-strong)' }}
+      >
+        <TypeGlyph type="mianxiang" size={92} color={face.accent} />
+        <h2 className="font-title mt-3 text-[1.6rem] tracking-[0.2em]">看面相</h2>
+        <p className="mt-2 text-[15px] leading-relaxed text-muted">
+          拍一张正脸，看额头、五官和脸型在相书里怎么说
+        </p>
+        <span className="btn-seal mt-5 h-12 w-full text-[16px]">开始</span>
+        {cached.mianxiang === false && (
+          <span className="mt-2.5 text-[12px] text-subtle">
+            第一次要下载 {formatMb(totalBytes(face.detectors))}，之后离线也能用
+          </span>
+        )}
+      </button>
 
-      <div className="grid grid-cols-2 gap-3">
-        {ALL_TYPES.map((t) => {
+      <h2 className="mt-8 mb-2 text-[14px] text-subtle">也可以看</h2>
+      <ul>
+        {OTHERS.map((t) => {
           const spec = TYPE_SPECS[t]
-          const ready = cached[t]
-          const bytes = totalBytes(spec.detectors)
           return (
-            <button
-              key={t}
-              type="button"
-              onClick={() => onPick(spec)}
-              className="card group relative flex flex-col items-start gap-3 p-4 text-left transition-transform active:scale-[0.98]"
-              style={{ borderColor: 'var(--line)' }}
-            >
-              <span
-                aria-hidden
-                className="absolute top-0 left-0 h-full w-[2px] rounded-l"
-                style={{ background: spec.accent, opacity: 0.85 }}
-              />
-
-              <TypeGlyph type={t} size={40} color={spec.accent} />
-
-              <div>
-                <h2 className="font-title text-lg tracking-[0.15em]">{spec.name}</h2>
-                <p className="mt-1 text-[13px] tracking-wide text-subtle">{spec.tagline}</p>
-              </div>
-
-              <p className="text-[14px] leading-relaxed text-muted">{spec.summary}</p>
-
-              <span className="mt-auto pt-1 text-[12px] leading-relaxed text-subtle">
-                {photoCount(spec)}
-                {ready === false && (
-                  <>
-                    <br />
-                    首次需下载 {formatMb(bytes)}
-                  </>
-                )}
-              </span>
-            </button>
+            <li key={t} className="border-b" style={{ borderColor: 'var(--line)' }}>
+              <button
+                type="button"
+                onClick={() => onPick(spec)}
+                className="flex min-h-16 w-full items-center gap-4 py-3 text-left"
+              >
+                <TypeGlyph type={t} size={34} color={spec.accent} />
+                <span className="min-w-0 flex-1">
+                  <span className="font-title block text-[17px] tracking-[0.12em]">{spec.name}</span>
+                  <span className="mt-0.5 block text-[13px] leading-relaxed text-subtle">
+                    {spec.summary}
+                    {photoCount(spec)}
+                    {cached[t] === false && `，首次下载 ${formatMb(totalBytes(spec.detectors))}`}
+                  </span>
+                </span>
+                <span aria-hidden className="text-subtle">
+                  →
+                </span>
+              </button>
+            </li>
           )
         })}
-      </div>
+      </ul>
 
       {!configured && (
         <p className="mt-5 text-[14px] leading-relaxed text-muted">
@@ -167,8 +174,7 @@ export function Home() {
           <div>
             <p className="text-[14px]">照片不离开你的设备</p>
             <p className="mt-1 text-[13px] leading-relaxed text-subtle">
-              关键点检测与特征计算全部在浏览器本地完成。发给 AI 的只有算出来的数值，
-              比如「三停比例 34% : 33% : 33%」，不含照片，也不含关键点坐标。
+              照片只在手机里看一遍，看完就丢。用 AI 写解读时，也只发算出来的数字，不发照片。
             </p>
           </div>
         </div>

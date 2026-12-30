@@ -3,6 +3,7 @@
  * 追问部分另注入 docs/xiangshu-qa-knowledge.md 的主题应对方向。
  */
 
+import { masterBlock } from '@/modules/mianxiang/master'
 import { configurationBlock } from '@/core/configuration'
 import { buildOutline, type Outline } from '@/core/outline'
 import { ANSWER_STRUCTURE, detectTopics, TOPIC_GUIDES, TYPE_QA_NOTES } from '@/core/qa'
@@ -273,6 +274,8 @@ ${outlineBlock(outline)}
 ${salienceBlock(outline)}
 
 ${env.configurations ? configurationBlock(env.configurations) : ''}
+
+${env.analysisType === 'mianxiang' ? masterBlock(env) : ''}
 
 【结构化特征数据】
 ${JSON.stringify(trimEnvelope(env), null, 1)}

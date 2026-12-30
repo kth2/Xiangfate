@@ -46,6 +46,10 @@ export const BANNED_GENDERED = [
 export const BANNED_TIME_PREDICTION =
   /(今年|明年|后年|\d{4}\s*年|\d+\s*岁时?|下半年|上半年|\d+\s*月|近期内)[^。；！？\n]{0,12}(会|将|有|遇|逢|主|发生|出现|迎来)/
 
+/** 具体到事的预言。带着「流年」两个字也不放行 */
+export const CONCRETE_EVENT =
+  /结婚|离婚|怀孕|生子|升职|升官|发财|中奖|车祸|血光|官司|坐牢|破产|失业|去世|大病|灾/
+
 /** JSON 字段名泄漏 —— 说明 AI 在复述数据结构而不是解读 */
 export const BANNED_JARGON = [
   'confidence', 'band', 'features', 'unavailable', 'derived', 'schemaVersion',

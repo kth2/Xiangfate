@@ -177,16 +177,18 @@ export function applyFaceRules(input: RuleInput): RuleOutput {
   /* ============ 眉 ============ */
   const browLen = bilateral(m.brow.left.lenRatio, m.brow.right.lenRatio)
   const browLenBand = toBand(browLen, T.browLen)
+  // 只有偏低才叫短。原来「不是正中」一律判短，偏长而未过线的人也被说成兄弟缘薄
+  const browShort = browLenBand === 'low' || browLenBand === 'very_low'
   push(
     'face.brow.length', '眉',
-    browLen >= T.browOverEye ? '眉长过目' : browLenBand === 'balanced' ? '眉与目齐' : '眉短于目',
+    browLen >= T.browOverEye ? '眉长过目' : browShort ? '眉短于目' : '眉与目齐',
     browLenBand, round(browLen), 'measured', conf('geometry'),
     `眉长为同侧眼长的 ${browLen.toFixed(2)} 倍（「眉长过目」的传统判线为 ${T.browOverEye}）`,
     browLen >= T.browOverEye
       ? '传统主兄弟朋友情深、助力较多'
-      : browLenBand === 'balanced'
-        ? '人际关系平衡，亲疏有度'
-        : '传统主兄弟缘薄、六亲助力少，凡事多靠自己',
+      : browShort
+        ? '传统主兄弟缘薄、六亲助力少，凡事多靠自己'
+        : '人际关系平衡，亲疏有度',
     '麻衣神相',
     T.browLen,
   )
@@ -204,14 +206,18 @@ export function applyFaceRules(input: RuleInput): RuleOutput {
   // 印堂宽（命宫）
   const browGap = m.brow.left.gapRatio
   const gapB = toBand(browGap, T.browGap)
+  // 原来中间那四成人也叫「印堂宽广」，算作贵格，于是六成多的人都有这条
+  const gapWide = gapB === 'high' || gapB === 'very_high'
   push(
     'face.palace.mingGong', '十二宫',
-    browGap < T.browGapNarrow ? '印堂偏窄' : gapB === 'balanced' ? '印堂宽广' : '印堂开阔',
+    browGap < T.browGapNarrow ? '印堂偏窄' : gapWide ? '印堂宽广' : '印堂平正',
     gapB, round(browGap), 'measured', conf('geometry'),
     `两眉头间距为单眼宽的 ${browGap.toFixed(2)} 倍`,
     browGap < T.browGapNarrow
       ? '传统主心量狭窄、多思多虑，遇事易钻牛角尖，运途多滞'
-      : '心胸开阔，遇事不易钻牛角尖',
+      : gapWide
+        ? '心胸开阔，遇事不易钻牛角尖'
+        : '心量适中，想事有度',
     '麻衣神相',
     T.browGap,
   )

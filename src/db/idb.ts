@@ -12,8 +12,12 @@ export interface HistoryRecord {
   id: string
   type: AnalysisType
   createdAt: number
-  /** 结构化特征 —— 不含图像、不含坐标 */
+  /** 结构化特征 —— 不含图像、不含坐标。几张合看时，这里是合出来的那份 */
   envelope: AnalysisEnvelope
+  /** 几张合看时，每张照片各自的结果（同样只有数字）。只有一张时不写 */
+  photos?: AnalysisEnvelope[]
+  /** 流年「先对过去」里用户答的：段首岁数 → 说中没有 */
+  checks?: Record<number, boolean>
   /** 用户自己起的名字，如「我 · 十二月」。可选，旧记录没有 */
   label?: string
   /** 已过 guard 的报告正文。空串 = 只有本地结果，还没生成过 AI 解读 */
@@ -63,7 +67,7 @@ export async function saveRecordIfAbsent(rec: HistoryRecord): Promise<void> {
 
 export async function updateRecord(
   id: string,
-  patch: Partial<Pick<HistoryRecord, 'report' | 'label'>>,
+  patch: Partial<Pick<HistoryRecord, 'report' | 'label' | 'envelope' | 'photos' | 'checks'>>,
 ): Promise<void> {
   const d = await db()
   const tx = d.transaction('history', 'readwrite')

@@ -181,9 +181,8 @@ export function Settings() {
           style={{ borderColor: 'var(--color-cinnabar-500)' }}
         >
           <p className="text-[13px] leading-relaxed text-muted">
-            这是 BYO Key 模式：Key 存在你的浏览器里，请求直接从你的设备发往服务商。
-            不要在公用设备上填写。如果你要把这个应用公开部署给别人用，
-            请改用代理模式（见 README）。
+            Key 只存在这台手机的浏览器里，直接发给你选的服务商，不经过我们。
+            别在公用的手机或电脑上填。
           </p>
         </div>
       </section>
@@ -220,7 +219,7 @@ export function Settings() {
       <section>
         <h2 className="font-title mb-1 text-sm tracking-[0.15em]">数据</h2>
         <p className="mb-4 text-[13px] leading-relaxed text-subtle">
-          历史记录存在本地 IndexedDB，从不上传。照片从来没有被保存过。
+          往迹只存在这台手机里，从不上传。照片看完就丢，不会保存。
         </p>
         <button
           type="button"
@@ -228,7 +227,7 @@ export function Settings() {
           className="btn-outline h-11 w-full text-[15px]"
           style={{ borderColor: 'var(--color-cinnabar-500)' }}
         >
-          清除历史记录与模型缓存
+          清除全部往迹和下载的模型
         </button>
         <p role="status" className="mt-3 text-center text-[14px] text-muted">
           {cleared && '已清除'}

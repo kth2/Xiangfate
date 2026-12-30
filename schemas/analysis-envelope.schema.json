@@ -80,6 +80,11 @@
       "description": "全部可选，用户自愿填写。gender 仅用于称谓，不得用于差异化断言。",
       "additionalProperties": false,
       "properties": {
+        "birthYear": {
+          "type": "integer",
+          "minimum": 1900,
+          "description": "用户自愿填写，只用来对流年部位。"
+        },
         "ageBand": {
           "type": ["string", "null"],
           "enum": ["18-25", "26-35", "36-45", "46-55", "56+", null],
@@ -114,6 +119,12 @@
             "enum": ["front", "profile", "left_palm", "right_palm", "full_body", "half_body"]
           },
           "minItems": 1
+        },
+        "photos": {
+          "type": "integer",
+          "minimum": 2,
+          "maximum": 5,
+          "description": "几张照片合看。缺省为一张。合看时 features 只含多数照片说法一致的项。"
         },
         "quality": { "$ref": "#/$defs/Quality" }
       }
