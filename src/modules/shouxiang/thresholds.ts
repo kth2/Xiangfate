@@ -1,53 +1,40 @@
 /**
- * 手相阈值。工程初值，全部待真机校准。
+ * 手相判线。
+ *
+ * 来自 21 张公开手掌照（7 只手，其中两只各有 10 张、5 张）与 4 张用户实拍的实测：
+ * 中间一档取手与手之间的中部，且宽过同一只手换张照片的波动。
+ *
+ * ⚠️ 只有 7 只手，人数更少。这里的线只够把明显的两头分出来，
+ * 拿到更多真手后应当重算。不许为了让某一只手「读对」去挪线。
  */
 
 import type { BandSpec } from '@/core/band'
 
 export const T = {
-  /** 掌宽 ÷ 掌长。CALIBRATE */
-  palmAspect: { veryLo: 0.66, lo: 0.72, hi: 0.84, veryHi: 0.92 } satisfies BandSpec,
+  /** 掌宽（食指根—小指根）÷ 掌长（腕—中指根）。掌面正对镜头时量。
+   * 同一个人两只手也会量出 0.58 与 0.65（拍摄角度），中间必须宽过这个差 */
+  palmAspect: { veryLo: 0.53, lo: 0.57, hi: 0.69, veryHi: 0.73 } satisfies BandSpec,
   /** 中指长 ÷ 掌长 */
-  fingerPalm: { veryLo: 0.78, lo: 0.85, hi: 0.98, veryHi: 1.06 } satisfies BandSpec,
-  /** 拇指长 ÷ 掌长 */
-  thumb: { veryLo: 0.48, lo: 0.54, hi: 0.66, veryHi: 0.74 } satisfies BandSpec,
-  thumbStrong: 0.62,
-  thumbShort: 0.52,
-  /** 食指长 ÷ 无名指长 */
-  indexRing: { veryLo: 0.9, lo: 0.94, hi: 1.02, veryHi: 1.07 } satisfies BandSpec,
-  indexLong: 1.02,
-  ringLong: 0.94,
-  /** 指节突出度 0–1。收窄至 ±15%（原 ±26.4%）。CALIBRATE */
-  knuckle: { veryLo: 0.32, lo: 0.37, hi: 0.50, veryHi: 0.58 } satisfies BandSpec,
+  fingerPalm: { veryLo: 0.74, lo: 0.79, hi: 0.9, veryHi: 0.96 } satisfies BandSpec,
+  /** 小指尖比无名指第一节高出多少（÷ 无名指长），一般是负的 */
+  pinky: { veryLo: -0.27, lo: -0.21, hi: -0.08, veryHi: -0.02 } satisfies BandSpec,
 
-  /** 手型分类判据 */
-  handType: {
-    squarePalm: 0.78,
-    narrowPalm: 0.72,
-    longFinger: 0.95,
-    shortFinger: 0.85,
-    /** 原值 0.55 是旧档位的 hi，随 knuckle 收窄一起下移到新的 hi */
-    knuckleHigh: 0.5,
-  },
+  /**
+   * 生命线末端。多数手量到 0.86 上下，同一只手波动 0.067，比手与手之间（0.054）还大，
+   * 所以只有真正的两头才说长短，其余都是适中
+   */
+  lifeEnd: { veryLo: 0.54, lo: 0.6, hi: 0.95, veryHi: 0.98 } satisfies BandSpec,
+  /** 智慧线下落。同一只手波动 0.024 */
+  headDrop: { veryLo: 0.05, lo: 0.085, hi: 0.145, veryHi: 0.18 } satisfies BandSpec,
+  /** 智慧线末端。同一只手波动 0.045 */
+  headEnd: { veryLo: 0.5, lo: 0.55, hi: 0.69, veryHi: 0.74 } satisfies BandSpec,
+  /** 感情线末端高低，越大越靠近指根。同一只手波动 0.013 */
+  heartRise: { veryLo: 0.75, lo: 0.785, hi: 0.825, veryHi: 0.86 } satisfies BandSpec,
+  /** 智慧线与感情线间距。同一只手波动 0.011 */
+  gap: { veryLo: 0.08, lo: 0.105, hi: 0.142, veryHi: 0.165 } satisfies BandSpec,
 
-  /** 掌线度量 */
-  line: {
-    /** 长度 ÷ 掌宽 */
-    lifeLong: 1.0,
-    lifeShort: 0.65,
-    headLong: 0.85,
-    headShort: 0.6,
-    heartLong: 0.9,
-    /** 深浅 0–1 */
-    deep: 0.55,
-    shallow: 0.35,
-    /** 连续性 0–1，低于此为「断续」 */
-    broken: 0.7,
-    /** 曲率：直 vs 弯 */
-    straight: 0.08,
-    curved: 0.15,
-  },
-
-  /** 左右手对照：综合分差超过此值判为一侧更优 */
-  handDiff: 0.1,
+  /** 沿线清晰度低于此，视为没看清。纯噪点与糊掉的照片都在 0.5 以下 */
+  clarity: 0.65,
+  /** 掌面偏离镜头超过这个角度，长短比例就不能信（实测 10° 内同一只手才稳） */
+  tilt: 10,
 } as const

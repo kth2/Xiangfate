@@ -1,7 +1,5 @@
 /**
- * 手相全链路。
- *
- * 与其他三类不同，这一条是**异步**的：掌纹提取要跑在 Worker 里。
+ * 手相全链路：摆正手掌 → 追踪三条主线（Worker）→ 用户核对 → 出结果。
  */
 
 import { round } from '@/core/band'
@@ -12,92 +10,61 @@ import {
   DEFAULT_FORBID_TOPICS,
   SCHEMA_VERSION,
   type AnalysisEnvelope,
-  type PalmLineName,
   type ShotKind,
   type Subject,
 } from '@/core/types'
-import type { P2, P3 } from '@/core/geom'
+import type { P3 } from '@/core/geom'
 import type { Matrix3 } from '@/cv/homography'
 import type { DetectResult } from '@/mediapipe/detect'
 import { extractPalmLines } from '@/workers/palmline.client'
 import { computeHandMetrics } from './metrics'
-import { computeMounts } from './mounts'
 import { normalizePalm } from './normalize'
-import { classifyLines, measureCorrected, type LineMeasure } from './palmlines'
+import { palmTraits } from './palmlines'
+import { acceptedLines, proposePalmReview, type PalmReview } from './review'
 import { applyHandRules } from './rules'
+import type { TracedLine } from './trace'
 
 export interface HandShot {
   detection: DetectResult
   bitmap: ImageBitmap
-  side: 'left' | 'right'
+  review: PalmReview
 }
 
 export interface BuildHandInput {
   shots: HandShot[]
   subject?: Subject
   dominantHand?: 'left' | 'right' | null
-  /** 用户在校正界面手动指认的掌线（标准画布坐标） */
-  corrections?: Partial<Record<PalmLineName, P2[]>>
 }
 
-/** 中间产物，校正界面要用 */
+/** 摆正后的掌图与追踪结果，核对界面要用 */
 export interface PalmAnalysis {
-  side: 'left' | 'right'
-  /** 归一化后的标准掌图，供校正界面显示 */
   normalized: ImageData
-  lines: Map<PalmLineName, LineMeasure>
-  /** 所有候选折线，校正界面里让用户点选 */
-  candidates: { points: P2[]; length: number }[]
-  /** 原图 → 标准画布 的单应矩阵。报告页要用它的逆把描线映回原照片 */
+  traced: TracedLine[]
+  /** 原图 → 标准画布。报告页要用它的逆把描线映回原照片 */
   H: Matrix3
-  /** 左手先做过水平镜像；映回原图时要把这一步也撤掉 */
   mirrored: boolean
-  /** 原照片尺寸，映回时用来撤镜像 */
+  /** 照片里拇指在右边。摆正后的掌图一律拇指在左，给人看时要翻回来 */
+  thumbRight: boolean
   srcWidth: number
   srcHeight: number
-  response: Float32Array
   ms: number
 }
 
-/** 第一步：提取掌纹（异步，跑 Worker）。校正界面需要这一步的产物 */
-export async function analyzePalm(shot: HandShot): Promise<PalmAnalysis> {
-  const src = toImageData(shot.bitmap)
-  const handedness = shot.detection.handedness?.label ?? (shot.side === 'left' ? 'Left' : 'Right')
-  const { image, H, mirrored } = normalizePalm(src, shot.detection.landmarks as P3[], handedness)
-
-  const { lines, response, ms } = await extractPalmLines(image)
-  const classified = classifyLines(lines, response)
-
+/** 第一步：摆正并追踪（异步，跑 Worker） */
+export async function analyzePalm(
+  detection: DetectResult,
+  bitmap: ImageBitmap,
+): Promise<{ analysis: PalmAnalysis; review: PalmReview }> {
+  const src = toImageData(bitmap)
+  const label = detection.handedness?.label ?? 'Right'
+  const { image, H, mirrored } = normalizePalm(src, detection.landmarks as P3[], label)
+  const [w, i5, i17] = [0, 5, 17].map((i) => detection.landmarks[i])
+  const cross = (i5.x - w.x) * (i17.y - w.y) - (i5.y - w.y) * (i17.x - w.x)
+  const { lines, ms } = await extractPalmLines(image)
   return {
-    side: shot.side,
-    normalized: image,
-    lines: classified,
-    candidates: lines.map((l) => ({ points: l.points, length: l.length })),
-    H,
-    mirrored,
-    srcWidth: src.width,
-    srcHeight: src.height,
-    response,
-    ms,
+    analysis: { normalized: image, traced: lines, H, mirrored, thumbRight: cross < 0, srcWidth: src.width, srcHeight: src.height, ms },
+    review: proposePalmReview(lines, label === 'Left' ? 'left' : 'right'),
   }
-}
-
-/**
- * 把用户校正合并进自动识别的掌线，得到「这次实际采信的六条线」。
- *
- * 抽出来是因为报告页的掌图也要照着同一份结果描线 ——
- * 各算各的就会出现「图上画的是自动识别，文字说的是你确认过的」这种错位。
- */
-export function resolvePalmLines(
-  primary: PalmAnalysis,
-  corrections?: Partial<Record<PalmLineName, P2[]>>,
-): Map<PalmLineName, LineMeasure> {
-  const lines = new Map(primary.lines)
-  for (const [name, pts] of Object.entries(corrections ?? {})) {
-    if (!pts?.length) continue
-    lines.set(name as PalmLineName, measureCorrected(name as PalmLineName, pts, primary.response))
-  }
-  return lines
 }
 
 /**
@@ -121,60 +88,41 @@ export function pickPrimaryIndex(
   return i >= 0 ? i : 0
 }
 
-/** 第二步：把（可能经过校正的）分析结果拼成 envelope */
-export function buildShouxiangEnvelope(
-  input: BuildHandInput,
-  analyses: PalmAnalysis[],
-): AnalysisEnvelope {
-  if (!analyses.length) throw new Error('没有可用的手掌分析结果')
+/** 第二步：把核对过的结果拼成 envelope */
+export function buildShouxiangEnvelope(input: BuildHandInput): AnalysisEnvelope {
+  if (!input.shots.length) throw new Error('缺少手掌照')
+  const sides = input.shots.map((s) => ({ side: s.review.side }))
+  if (sides.length === 2 && sides[0].side === sides[1].side) {
+    throw new Error(`两张都标成了${sides[0].side === 'left' ? '左手' : '右手'}，回上一步改一下是哪只手`)
+  }
+  const at = pickPrimaryIndex(sides, input.dominantHand ?? null)
+  const main = input.shots[at]
+  const other = input.shots.find((_, i) => i !== at) ?? null
+  const lm = main.detection.landmarks as P3[]
 
-  const primaryIdx = pickPrimaryIndex(analyses, input.dominantHand ?? null)
-  const primary = analyses[primaryIdx]
-  const primaryShot = input.shots[primaryIdx] ?? input.shots[0]
-
-  const lines = resolvePalmLines(primary, input.corrections)
-
-  const src = toImageData(primaryShot.bitmap)
-  const xs = primaryShot.detection.landmarks.map((p) => p.x)
-  const handWidthPx = (Math.max(...xs) - Math.min(...xs)) * primaryShot.bitmap.width
-
+  const xs = lm.map((p) => p.x)
   const { quality, qualityFactor } = assessQuality({
-    img: src,
-    subjectWidthPx: handWidthPx,
+    img: toImageData(main.bitmap),
+    subjectWidthPx: (Math.max(...xs) - Math.min(...xs)) * main.bitmap.width,
     occlusion: [],
   })
-
-  const m = computeHandMetrics(
-    primaryShot.detection.landmarks as P3[],
-    primaryShot.bitmap.width,
-    primaryShot.bitmap.height,
-  )
-  const { mounts } = computeMounts(primary.normalized)
-
-  const handsCaptured = [...new Set(analyses.map((a) => a.side))]
-
-  /**
-   * 另一只手。两手都拍时，它的主线度量原样传进规则层做逐线对照 ——
-   * 不再压成一个综合分去比大小。断语仍只出自惯用手那只。
-   */
-  const otherIdx = analyses.findIndex((_, i) => i !== primaryIdx)
-  const other = otherIdx >= 0 ? analyses[otherIdx] : null
+  const m = computeHandMetrics(lm, main.bitmap.width, main.bitmap.height)
+  const lines = acceptedLines(main.review)
+  const handsCaptured = sides.map((s) => s.side)
 
   const { features, unavailable, derived } = applyHandRules({
     m,
     lines,
-    mounts,
+    said: main.review,
     qualityFactor,
-    detectorScore: primaryShot.detection.detectorScore,
-    handedness: primaryShot.detection.handedness?.label ?? 'Right',
+    detectorScore: main.detection.detectorScore,
     dominantHand: input.dominantHand ?? null,
-    otherHandLines: other ? other.lines : null,
-    otherHandSide: other ? other.side : null,
-    handsCaptured,
+    other: other && { lines: acceptedLines(other.review), said: other.review },
+    // 主看的那只排第一，再加照片时要认得是哪只手
+    handsCaptured: [main.review.side, ...handsCaptured.filter((s) => s !== main.review.side)],
   })
 
-  const shots: ShotKind[] = analyses.map((a) => (a.side === 'left' ? 'left_palm' : 'right_palm'))
-
+  const shots: ShotKind[] = sides.map((s) => (s.side === 'left' ? 'left_palm' : 'right_palm'))
   return {
     schemaVersion: SCHEMA_VERSION,
     analysisType: 'shouxiang',
@@ -188,19 +136,10 @@ export function buildShouxiangEnvelope(
     raw: {
       normalizer: { type: 'PW', valuePx: 256 },
       metrics: {
-        掌宽掌长比: round(m.palmAspect),
-        中指掌长比: round(m.fingerPalmRatio),
-        拇指掌长比: round(m.thumbRatio),
-        食指无名指比: round(m.indexRingRatio),
-        指节突出度: m.knuckleProminence,
-        掌纹提取耗时毫秒: primary.ms,
-        检出候选纹路数: primary.candidates.length,
-        ...Object.fromEntries(
-          [...lines.entries()].map(([n, L]) => [
-            n,
-            `长${L.lengthRatio} 深${L.depth} 续${L.continuity} 匹配${L.matchScore}`,
-          ]),
-        ),
+        掌宽掌长比: round(m.palmAspect, 3),
+        中指掌长比: round(m.fingerPalmRatio, 3),
+        掌面倾斜度: m.tilt,
+        ...Object.fromEntries(Object.entries(palmTraits(lines)).map(([k, v]) => [TRAIT_NAME[k] ?? k, round(v as number, 3)])),
       },
     },
     unavailable,
@@ -209,8 +148,10 @@ export function buildShouxiangEnvelope(
   }
 }
 
-/** 有主线没测到就该进校正界面 */
-export function needsCorrection(a: PalmAnalysis): PalmLineName[] {
-  const main: PalmLineName[] = ['生命线', '智慧线', '感情线']
-  return main.filter((n) => !a.lines.has(n))
+const TRAIT_NAME: Record<string, string> = {
+  lifeEnd: '生命线末端',
+  headDrop: '智慧线下落',
+  headEnd: '智慧线末端',
+  heartRise: '感情线末端高度',
+  gap: '两线间距',
 }

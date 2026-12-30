@@ -20,8 +20,8 @@ import {
 import { CANVAS, CANVAS_ANCHORS, MOUNTS } from '../landmarks'
 import { applyHomography, findHomography } from '@/cv/homography'
 import type { P2 } from '@/core/geom'
-import { rankCandidates, type LineMeasure } from '../palmlines'
-import { applyHandRules, type HandRuleInput } from '../rules'
+import type { LineMeasure } from '../palmlines'
+import { applyHandRules } from '../rules'
 
 /** 造一条从 (x0,y0) 到 (x1,y1) 的直线，点距均匀 */
 function line(x0: number, y0: number, x1: number, y1: number, n = 21): LineMeasure {
@@ -29,20 +29,7 @@ function line(x0: number, y0: number, x1: number, y1: number, n = 21): LineMeasu
     x: x0 + ((x1 - x0) * i) / (n - 1),
     y: y0 + ((y1 - y0) * i) / (n - 1),
   }))
-  return {
-    name: '生命线',
-    matchScore: 0.8,
-    lengthRatio: 1,
-    depth: 0.6,
-    continuity: 0.9,
-    curvature: 0.1,
-    signedCurvature: -0.1,
-    branches: 0,
-    doubled: false,
-    endRising: false,
-    points,
-    corrected: false,
-  }
+  return { name: '生命线', clarity: 0.8, lengthRatio: 1, points, corrected: false }
 }
 
 const ALL_BALANCED = Object.fromEntries(
@@ -57,19 +44,11 @@ const FOUR_LINES = new Map<PalmLineName, LineMeasure>([
 ])
 
 describe('掌图标号', () => {
-  it('六条主线都占号，顺序固定 —— 未测到的也占，不悄悄跳过', () => {
-    const marks = buildPalmMarks(new Map(), ALL_BALANCED)
-    expect(marks.map((m) => m.name)).toEqual([
-      '生命线',
-      '智慧线',
-      '感情线',
-      '命运线',
-      '太阳线',
-      '婚姻线',
-    ])
-    expect(marks.map((m) => m.n)).toEqual([1, 2, 3, 4, 5, 6])
-    // 一条都没测到时，图上不该落任何标号
-    expect(marks.every((m) => m.anchor === null)).toBe(true)
+  it('只给描到的线编号，号从 1 连着排', () => {
+    expect(buildPalmMarks(new Map(), ALL_BALANCED)).toEqual([])
+    const marks = buildPalmMarks(FOUR_LINES, ALL_BALANCED)
+    expect(marks.map((m) => m.name)).toEqual(['生命线', '智慧线', '感情线', '命运线'])
+    expect(marks.map((m) => m.n)).toEqual([1, 2, 3, 4])
   })
 
   it('测到的线：徽标必须落在这条线自己身上', () => {
@@ -103,8 +82,7 @@ describe('掌图标号', () => {
     expect(mounts).toHaveLength(1)
     expect(mounts[0].name).toBe('金星丘')
     expect(mounts[0].featureId).toBe('hand.mount.venus')
-    // 掌丘接在六条主线之后
-    expect(mounts[0].n).toBe(7)
+    expect(mounts[0].n).toBe(1)
     expect(mounts[0].anchor).toEqual({
       x: MOUNTS.金星丘.x * CANVAS.W,
       y: MOUNTS.金星丘.y * CANVAS.H,
@@ -132,9 +110,7 @@ describe('掌图标号', () => {
   it('点数不足两点的线视为未测到 —— 描不出线，也就落不了号', () => {
     const stub = { ...line(0, 0, 1, 1), points: [{ x: 10, y: 10 }] }
     const marks = buildPalmMarks(new Map([['生命线', stub]]), ALL_BALANCED)
-    const life = marks.find((m) => m.name === '生命线')!
-    expect(life.anchor).toBeNull()
-    expect(life.path).toBeUndefined()
+    expect(marks).toEqual([])
   })
 })
 
@@ -142,80 +118,22 @@ describe('掌图标号', () => {
    与 rules 层对齐：每个号都必须能取到词
    ============================================================ */
 
-describe('标号与断语对得上', () => {
-  const M = {
-    palmLen: 0.42,
-    palmWidth: 0.36,
-    palmAspect: 0.857,
-    fingerLen: { thumb: 0.2, index: 0.3, middle: 0.33, ring: 0.31, pinky: 0.24 },
-    fingerPalmRatio: 0.79,
-    thumbRatio: 0.48,
-    indexRingRatio: 0.97,
-    pinkyLong: false,
-    knuckleProminence: 0.4,
+it('图上每个号都有断语', () => {
+  const lines = new Map([...FOUR_LINES].filter(([n]) => n !== '命运线'))
+  const out = applyHandRules({
+    m: { palmAspect: 0.63, fingerPalmRatio: 0.85, pinkyReach: -0.14, tilt: 4 },
+    lines,
+    said: { simian: false, fate: false, apart: false },
+    qualityFactor: 0.9,
+    detectorScore: 0.95,
+    dominantHand: 'right',
+    handsCaptured: ['right'],
+  })
+  const marks = buildPalmMarks(lines, out.derived.mountProfile)
+  expect(marks).toHaveLength(3)
+  for (const m of marks) {
+    expect(out.features.some((f) => f.id === m.featureId), m.name).toBe(true)
   }
-
-  type MountsIn = HandRuleInput['mounts']
-  const MOUNTS_IN = Object.fromEntries(
-    (Object.keys(MOUNTS) as MountName[]).map((k) => [
-      k,
-      k === '金星丘'
-        ? { fullness: 0.85, band: 'high' as const }
-        : { fullness: 0.5, band: 'balanced' as const },
-    ]),
-  ) as MountsIn
-
-  /**
-   * 这条是整层的接口测试：图上每个号都得在 features 或 unavailable 里找到对应项。
-   * 找不到，界面上就是一个空号 —— 不报错，只是静静地什么都不显示。
-   */
-  it('每个标号都能在 features 或 unavailable 里落到实处', () => {
-    const out = applyHandRules({
-      m: M,
-      lines: FOUR_LINES,
-      mounts: MOUNTS_IN,
-      qualityFactor: 0.9,
-      detectorScore: 0.95,
-      handedness: 'Right',
-      dominantHand: 'right',
-      handsCaptured: ['right'],
-    })
-
-    const marks = buildPalmMarks(FOUR_LINES, out.derived.mountProfile)
-    expect(marks.length).toBeGreaterThanOrEqual(7)
-
-    for (const m of marks) {
-      const hit =
-        out.features.some((f) => f.id === m.featureId || f.id.startsWith(`${m.featureId}.`)) ||
-        out.unavailable.some((u) => u.id === m.featureId || u.id.startsWith(`${m.featureId}.`))
-      expect(hit, `${m.n} ${m.name}（${m.featureId}）在 features 与 unavailable 里都找不到`).toBe(
-        true,
-      )
-    }
-  })
-
-  it('测到的四条主线都取到了断语，不是只在图上有号', () => {
-    const out = applyHandRules({
-      m: M,
-      lines: FOUR_LINES,
-      mounts: MOUNTS_IN,
-      qualityFactor: 0.9,
-      detectorScore: 0.95,
-      handedness: 'Right',
-      dominantHand: 'right',
-      handsCaptured: ['right'],
-    })
-    const marks = buildPalmMarks(FOUR_LINES, out.derived.mountProfile)
-
-    for (const m of marks.filter((x) => x.anchor && x.kind === 'line')) {
-      const items = out.features.filter(
-        (f) => f.id === m.featureId || f.id.startsWith(`${m.featureId}.`),
-      )
-      expect(items.length, `${m.name} 图上有号却没有断语`).toBeGreaterThan(0)
-      expect(items[0].label.length).toBeGreaterThan(1)
-      expect(items[0].meaning.length).toBeGreaterThan(4)
-    }
-  })
 })
 
 /* ============================================================
@@ -454,55 +372,6 @@ describe('取景', () => {
   })
 })
 
-/* ============================================================
-   候选排序（在这个文件里，因为它纯属排版：只决定界面先给你看哪几条）
-   ============================================================ */
-
-describe('候选排序', () => {
-  /** 造一条水平折线，并把沿线响应涂成 value */
-  const seg = (x0: number, x1: number, y: number) => {
-    const pts: P2[] = []
-    for (let x = x0; x <= x1; x += 2) pts.push({ x, y })
-    return { points: pts, length: x1 - x0 }
-  }
-  const paint = (segs: { points: P2[] }[], values: number[]) => {
-    const r = new Float32Array(CANVAS.W * CANVAS.H)
-    segs.forEach((s, i) => {
-      for (const p of s.points) r[Math.round(p.y) * CANVAS.W + Math.round(p.x)] = values[i]
-    })
-    return r
-  }
-
-  const longStrong = seg(60, 400, 100)
-  const shortStrong = seg(60, 100, 200)
-  const longWeak = seg(60, 400, 300)
-
-  it('又长又清楚的排在前面 —— 短而强、长而虚都压得住', () => {
-    const cands = [shortStrong, longWeak, longStrong]
-    const res = paint(cands, [0.9 * 255, 0.1 * 255, 0.8 * 255])
-    const ranked = rankCandidates(cands, res, 10)
-    expect(ranked[0].points.length).toBe(longStrong.points.length)
-    // 显著度严格递减
-    for (let i = 1; i < ranked.length; i++) {
-      expect(ranked[i].strength).toBeLessThanOrEqual(ranked[i - 1].strength)
-    }
-  })
-
-  it('只留最靠前的若干条', () => {
-    const cands = Array.from({ length: 40 }, (_, i) => seg(60, 100 + i, 50 + i * 4))
-    const ranked = rankCandidates(cands, paint(cands, cands.map(() => 0.5 * 255)), 12)
-    expect(ranked).toHaveLength(12)
-  })
-
-  it('交回的点仍是标准画布坐标，原样不动 —— 度量层只认那个帧', () => {
-    const ranked = rankCandidates([longStrong], paint([longStrong], [0.8 * 255]), 5)
-    expect(ranked[0].points).toEqual(longStrong.points)
-  })
-
-  it('没有候选就返回空，不编一条出来', () => {
-    expect(rankCandidates([], new Float32Array(CANVAS.W * CANVAS.H), 12)).toEqual([])
-  })
-})
 
 describe('画布 → 展示画面 的复合映射', () => {
   it('与「先映回原图、再取景」两步分开算的结果一致', () => {

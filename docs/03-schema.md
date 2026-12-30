@@ -163,7 +163,7 @@
     "命运线": { "detected": false, "matchScore": 0.31, "corrected": false },
     "太阳线": { "detected": false, "matchScore": 0.18, "corrected": false }
   },
-  "leftRightComparison": "右优于左",
+  "handContrast": null,
   "mountProfile": { "木星丘": "high", "土星丘": "balanced", "太阳丘": "low",
                     "水星丘": "high", "金星丘": "balanced", "月丘": "low", "火星丘": "balanced" }
 }

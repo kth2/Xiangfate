@@ -1,14 +1,7 @@
 import { useState } from 'react'
-import {
-  judge,
-  nominalAge,
-  opening,
-  readStages,
-  spotAt,
-  type Luck,
-  type StageLuck,
-  type Tone,
-} from '@/modules/mianxiang/master'
+import type { Tone } from '@/core/judge'
+import { nominalAge, readStages, spotAt, type Luck, type StageLuck } from '@/modules/mianxiang/master'
+import { judgementsOf, openingOf } from '@/modules/reading'
 import type { AnalysisEnvelope } from '@/core/types'
 
 const COLOR: Record<Tone, string> = {
@@ -19,8 +12,8 @@ const COLOR: Record<Tone, string> = {
 
 /** 直断：按人问的事说，不按部位说 */
 export function Judgements({ envelope }: { envelope: AnalysisEnvelope }) {
-  const items = judge(envelope)
-  const open = opening(envelope)
+  const items = judgementsOf(envelope)
+  const open = openingOf(envelope)
   if (!items.length) return null
   return (
     <section className="card p-5">

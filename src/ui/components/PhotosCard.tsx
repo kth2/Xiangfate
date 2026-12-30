@@ -8,16 +8,18 @@ import { MAX_PHOTOS } from '@/core/consensus'
  * 三张合看是实测里最划算的点 —— 稳了不少，留下的内容也还够多。
  */
 export function PhotosCard({
+  type,
   recordId,
   count,
   onUndo,
 }: {
+  type: 'mianxiang' | 'shouxiang'
   recordId: string
   count: number
   onUndo: () => void
 }) {
   const enough = count >= 3
-  const to = `/capture/mianxiang?add=${recordId}`
+  const to = `/capture/${type}?add=${recordId}`
   return (
     <section className="card p-5" style={{ borderColor: enough ? 'var(--line)' : 'var(--line-strong)' }}>
       <div className="flex items-center gap-3">
@@ -42,7 +44,9 @@ export function PhotosCard({
         <>
           <p className="mt-2 text-[14px] leading-relaxed text-muted">
             {count === 1
-              ? '只看一张，换张照片约一半的说法会变。多加几张同一个人的，只留说法一致的。'
+              ? type === 'shouxiang'
+                ? '手摊得平不平、光从哪边来，都会让说法变。多加几张同一只手的，只留说法一致的。'
+                : '只看一张，换张照片约一半的说法会变。多加几张同一个人的，只留说法一致的。'
               : '两张都这么说的才留下，所以内容会少一些。第三张能补回一部分。'}
           </p>
           <Link to={to} className="btn-seal mt-4 h-12 w-full text-[16px]">

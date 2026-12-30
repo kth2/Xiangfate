@@ -52,7 +52,7 @@ export function mergeEnvelopes(photos: AnalysisEnvelope[], neutral: (id: string)
     const topic = topicOf(f.id)
     const n = judged.get(topic)!
     // 痣是用户亲手点的，点过就算；没点不等于没有
-    const isMole = topic === 'face.mole' && f.id !== 'face.mole.none'
+    const isMole = (topic === 'face.mole' && f.id !== 'face.mole.none') || f.id.startsWith('hand.said.')
     const ok = isMole ? true : f.id === 'face.mole.none' ? same.length === n : same.length >= needed(n)
     if (!ok) continue
     // 数值与依据取把握最大的那张；把握取平均，不因为多拍就吹高
@@ -73,7 +73,7 @@ export function mergeEnvelopes(photos: AnalysisEnvelope[], neutral: (id: string)
     }
   }
   for (const [t, n] of judged) {
-    if (kept.has(t) || t === 'face.mole' || t.startsWith('face3d.')) continue
+    if (kept.has(t) || t === 'face.mole' || t.startsWith('face3d.') || t.startsWith('hand.said.')) continue
     const label = TOPIC_LABEL[t] ?? neutral(t) ?? t
     if (n >= 2) {
       unavailable.set(t, { id: t, label, reason: 'low_confidence', detail: '几张照片说法不一样，这一项就不说了' })
@@ -105,7 +105,7 @@ export function mergeEnvelopes(photos: AnalysisEnvelope[], neutral: (id: string)
   // 说法不过半就落回 balanced；标题只在「三停平均」那条真的留下时才写匀称（digest.ts）
   const dominance = photos.map((p) => d(p).courtDominance)
   const court = dominance.find((c) => dominance.filter((x) => x === c).length >= needed(photos.length))
-  const derived: MianxiangDerived = {
+  const derived: AnalysisEnvelope['derived'] = first.analysisType !== 'mianxiang' ? first.derived : {
     ...d(first),
     fiveElements: d(from('face.fiveElements')).fiveElements,
     faceShape: d(from('face.shape')).faceShape,

@@ -31,7 +31,7 @@ import {
   proposeReview,
   type FaceReview as Review,
 } from '@/modules/mianxiang/pipeline'
-import { combinePhotos } from '@/modules/mianxiang/combine'
+import { combinePhotos, sameHand } from '@/modules/reading'
 import { isSamePhoto, MAX_PHOTOS } from '@/core/consensus'
 import { retakeTips } from '@/core/digest'
 import { getRecord, updateRecord } from '@/db/idb'
@@ -42,14 +42,12 @@ import { buildTixiangEnvelope } from '@/modules/tixiang/pipeline'
 import { buildGuxiangEnvelope } from '@/modules/guxiang/pipeline'
 import {
   analyzePalm,
-  resolvePalmLines,
   buildShouxiangEnvelope,
-  needsCorrection,
   type HandShot,
   type PalmAnalysis,
 } from '@/modules/shouxiang/pipeline'
+import { acceptedLines, type PalmReview as HandReview } from '@/modules/shouxiang/review'
 import type { SurveyAnswers } from '@/modules/tixiang/survey'
-import type { P2 } from '@/core/geom'
 import {
   buildPalmMarks,
   handViewTransform,
@@ -62,16 +60,14 @@ import type {
   AnalysisEnvelope,
   MountBand,
   MountName,
-  PalmLineName,
   ShotKind,
-  ShouxiangDerived,
 } from '@/core/types'
 import { useAnalysis } from '@/store/analysis.store'
 import { useSettings } from '@/store/settings.store'
 import { CAPTURE_PRIVACY } from '@/copy/disclaimer.zh-CN'
 import { FOCUS_HINT, FOCUS_OPTIONS } from '@/copy/focus.zh-CN'
 import { HAND_CONNECTIONS, LandmarkOverlay, POSE_CONNECTIONS } from '../components/LandmarkOverlay'
-import { PalmLineCorrector } from '../components/PalmLineCorrector'
+import { PalmReview } from '../components/PalmReview'
 import { BodySurvey } from '../components/BodySurvey'
 import { HandednessPicker } from '../components/HandednessPicker'
 
@@ -82,7 +78,6 @@ type Stage =
   | 'result'
   | 'building'
   | 'survey'
-  | 'correct'
 
 /** 每个机位的采集结果，收尾时统一交给对应的 pipeline */
 interface Captured {
@@ -92,6 +87,8 @@ interface Captured {
   previewUrl: string
   /** 连拍的其余帧（相册上传时为空）。只用来给几何量取中位数，像素活仍只在代表帧上跑 */
   extraDetections?: DetectResult[]
+  /** 手掌照才有：描出来的线，以及用户核对的结果 */
+  palm?: { analysis: PalmAnalysis; review: HandReview }
 }
 
 /**
@@ -108,11 +105,8 @@ const OVERLAY_MAX_SIDE = 900
 
 /**
  * 扶正取景后的掌图，外加两套坐标之间的换算。
- *
- * 校正界面与报告页共用同一份 —— 各算各的就会出现「两屏画的不是同一张图」，
- * 而且不报错。
  */
-function buildPalmView(shot: HandShot, a: PalmAnalysis) {
+function buildPalmView(shot: Pick<HandShot, 'detection' | 'bitmap'>, a: PalmAnalysis) {
   const lmPx = shot.detection.landmarks.map((p) => ({
     x: p.x * a.srcWidth,
     y: p.y * a.srcHeight,
@@ -149,9 +143,9 @@ export function Capture() {
   const { type } = useParams()
   const navigate = useNavigate()
   const spec = isAnalysisType(type ?? '') ? getTypeSpec(type!) : undefined
-  /** 给已有的面相记录再加一张照片 */
+  /** 给已有的记录再加一张照片 */
   const [params] = useSearchParams()
-  const addTo = spec?.type === 'mianxiang' ? params.get('add') : null
+  const addTo = spec?.type === 'mianxiang' || spec?.type === 'shouxiang' ? params.get('add') : null
   const exit = addTo ? `/report/${addTo}` : '/'
   /** 上一张因为什么没看成，这一张就提醒什么 */
   const [wanted, setWanted] = useState<string[]>([])
@@ -180,7 +174,7 @@ export function Capture() {
   const subject = useAnalysis((s) => s.subject)
   const setSubject = useAnalysis((s) => s.setSubject)
 
-  const [stage, setStage] = useState<Stage>(spec?.caveat ? 'intro' : 'pick')
+  const [stage, setStage] = useState<Stage>(spec?.caveat && !addTo ? 'intro' : 'pick')
   const [shotIndex, setShotIndex] = useState(0)
   const [progress, setProgress] = useState<{ ratio: number | null; phase: string } | null>(null)
   const [result, setResult] = useState<DetectResult | null>(null)
@@ -190,10 +184,10 @@ export function Capture() {
   /** 流接上 ≠ 有画面。videoWidth 要到 loadedmetadata 才非零，在那之前不能让人按快门 */
   const [cameraReady, setCameraReady] = useState(false)
   /**
-   * 只是默认值，不是限制 —— 体相多半要别人帮忙拍或架起来，默认后摄；
+   * 只是默认值，不是限制 —— 体相多半要别人帮忙拍或架起来，手掌要后摄才够清楚；
    * 其余对着自己拍，默认前摄。两者都可以当场翻转。
    */
-  const [facing, setFacing] = useState<Facing>(spec?.type === 'tixiang' ? 'environment' : 'user')
+  const [facing, setFacing] = useState<Facing>(spec?.type === 'tixiang' || spec?.type === 'shouxiang' ? 'environment' : 'user')
   const [canFlip, setCanFlip] = useState(false)
   /** 换了流就 +1，effect 靠它重新接线；不用 facing 当依赖，免得和「同朝向重开」耦合 */
   const [streamKey, setStreamKey] = useState(0)
@@ -209,12 +203,9 @@ export function Capture() {
   const [countdown, setCountdown] = useState<number | null>(null)
   const focus = useSettings((s) => s.defaultFocusTopics)
   const setFocus = useSettings((s) => s.setDefaultFocusTopics)
-  const [palm, setPalm] = useState<PalmAnalysis | null>(null)
-  const [palmView, setPalmView] = useState<ReturnType<typeof buildPalmView> | null>(null)
-  const [palmMissing, setPalmMissing] = useState<PalmLineName[]>([])
+  const [palm, setPalm] = useState<NonNullable<Captured['palm']> | null>(null)
 
   const capturedRef = useRef<Captured[]>([])
-  const palmAnalysesRef = useRef<PalmAnalysis[]>([])
   const videoRef = useRef<HTMLVideoElement>(null)
   const streamRef = useRef<MediaStream | null>(null)
   const fileRef = useRef<HTMLInputElement>(null)
@@ -421,6 +412,12 @@ export function Capture() {
         }
       }
 
+      let hand: Captured['palm']
+      if (shot.detector === 'hand') {
+        setProgress({ ratio: null, phase: 'palm' })
+        hand = await analyzePalm(res, used)
+      }
+
       // 同一机位重拍时先释放旧的
       const prev = capturedRef.current.find((c) => c.kind === shot.kind)
       if (prev && prev.bitmap !== used) {
@@ -430,9 +427,10 @@ export function Capture() {
 
       capturedRef.current = [
         ...capturedRef.current.filter((c) => c.kind !== shot.kind),
-        { kind: shot.kind, detection: res, bitmap: used, previewUrl: shown, extraDetections },
+        { kind: shot.kind, detection: res, bitmap: used, previewUrl: shown, extraDetections, palm: hand },
       ]
       setCanSkip(false)
+      setPalm(hand ?? null)
       const img = toImageData(used)
       if (spec!.type === 'mianxiang') {
         const p = proposeReview(img, res.landmarks, await segmentHair(used))
@@ -503,6 +501,14 @@ export function Capture() {
     await runDetection(turned, await bitmapPreview(turned))
   }
 
+  /** 核对的结果直接记在这一张上，出报告时按张取 */
+  function setHand(review: HandReview) {
+    const cap = capturedRef.current.find((c) => c.kind === currentShot!.kind)
+    if (!cap?.palm) return
+    cap.palm = { ...cap.palm, review }
+    setPalm(cap.palm)
+  }
+
   function toggleFocus(value: string) {
     const next = focus.includes(value) ? focus.filter((v) => v !== value) : [...focus, value]
     setFocus(next)
@@ -511,7 +517,8 @@ export function Capture() {
 
   function nextShot() {
     const next = shotIndex + 1
-    if (next < spec!.shots.length) {
+    // 加照片一次只加一张
+    if (next < spec!.shots.length && !addTo) {
       setResult(null)
       setPreview(null)
       setShotIndex(next)
@@ -542,19 +549,6 @@ export function Capture() {
             extraDetections: front.extraDetections,
             review: review?.value,
           })
-          if (addTo) {
-            const rec = await getRecord(addTo)
-            if (!rec) throw new Error('原来那份记录找不到了，可能已经删掉')
-            const before = rec.photos ?? [rec.envelope]
-            const added = env
-            if (before.some((p) => isSamePhoto(p, added))) {
-              throw new Error('这张之前已经加过了，点「重拍」换一张')
-            }
-            const photos = [...before, env].slice(-MAX_PHOTOS)
-            env = combinePhotos(photos)
-            // 原来的解读是照旧结论写的，一并作废
-            await updateRecord(addTo, { envelope: env, photos, report: '' })
-          }
           break
         }
 
@@ -591,91 +585,56 @@ export function Capture() {
         }
 
         case 'shouxiang': {
-          const handShots: HandShot[] = caps.map((c) => ({
-            detection: c.detection,
-            bitmap: c.bitmap,
-            side: c.kind === 'left_palm' ? 'left' : 'right',
-          }))
-          if (!handShots.length) throw new Error('缺少手掌照')
-
-          // 掌纹提取跑 Worker，可能要几百毫秒
-          if (!palmAnalysesRef.current.length) {
-            setProgress({ ratio: null, phase: 'palm' })
-            palmAnalysesRef.current = await Promise.all(handShots.map(analyzePalm))
-            setProgress(null)
-          }
-
-          // 主线没测全就请用户校正 —— 宁可让用户参与，也不凭空生成掌纹判断
-          const primary = palmAnalysesRef.current[0]
-          const missing = needsCorrection(primary)
-          if (missing.length && !palm) {
-            setPalm(primary)
-            setPalmView(buildPalmView(handShots[0], primary))
-            setPalmMissing(missing)
-            setStage('correct')
-            return
-          }
-
-          env = buildShouxiangEnvelope(
-            {
-              shots: handShots,
-              subject,
-              // 用户答的惯用手；没答就是 null，规则层据此不做先天后天分派
-              dominantHand: subject.dominantHand ?? null,
-              corrections: correctionsRef.current,
-            },
-            palmAnalysesRef.current,
-          )
+          const hands = caps.filter((c) => c.palm)
+          if (!hands.length) throw new Error('缺少手掌照')
+          env = buildShouxiangEnvelope({
+            shots: hands.map((c) => ({ detection: c.detection, bitmap: c.bitmap, review: c.palm!.review })),
+            subject,
+            // 用户答的惯用手；没答就是 null，规则层据此不做先天后天分派
+            dominantHand: subject.dominantHand ?? null,
+          })
+          if (addTo) break
 
           /**
-           * 报告页的掌图标注。两处讲究：
-           *
-           * 1. 走 resolvePalmLines 而不是直接用 primary.lines ——
-           *    用户校正过的线必须是图上画的那条，否则图与文会对不上。
-           * 2. 画在**原照片**上，描线用 H⁻¹ 映回去，而不是展示标准掌图。
-           *    标准掌图是那个坏掉的单应变换的产物：任何手形下都有关节点被甩出
-           *    画布，于是用户看到一张歪斜、带背景楔形、手掌没框住的图。
-           *    逆变换是严格的，所以描线会精确落回它当初被找到的像素上。
-           *
-           * 只放进内存 store，不落库：照片本来就不保存。
-           */
-          /**
-           * 每只手一张标注图。断语只出自惯用手那只，但两只都拍了就两只都给看 ——
-           * 拍了不给看，第二张照片就白拍了。
+           * 报告页的掌图。画在**原照片**上，描的是用户核对过、本次实际采信的线，
+           * 图与文才对得上。只放进内存，不落库：照片本来就不保存。
+           * 两只都拍了就两只都给看，断语只出自惯用手那只。
            */
           const dom = subject.dominantHand ?? null
           setPalmOverlays(
-            handShots.map((shot, i) => {
-              const a = palmAnalysesRef.current[i]
-              // 惯用手那只如果正是校正界面用过的，直接复用它的取景图，别重算
-              const built =
-                a === primary && palmView ? palmView : buildPalmView(shot, a)
+            hands.map((c) => {
+              const { analysis, review: r } = c.palm!
+              const { view, frame, image } = buildPalmView(c, analysis)
               return {
-                side: a.side,
-                role: dom === null ? null : a.side === dom ? ('后天' as const) : ('先天' as const),
-                image: built.image,
+                side: r.side,
+                role: dom === null ? null : r.side === dom ? ('后天' as const) : ('先天' as const),
+                image,
                 marks: marksToViewSpace(
-                  marksToSourceSpace(
-                    buildPalmMarks(
-                      resolvePalmLines(a, a === primary ? correctionsRef.current : undefined),
-                      /**
-                       * 掌丘只在惯用手那只落标号。
-                       * 掌丘的饱满度只算了惯用手一只（computeMounts 只跑了它），
-                       * 把那份档位画到另一只手上，等于用这只手的读数去标那只手 ——
-                       * 宁可不标。另一只手只描线。
-                       */
-                      a === primary ? (env.derived as ShouxiangDerived).mountProfile : NO_MOUNTS,
-                    ),
-                    built.frame,
-                  ),
-                  built.view,
+                  marksToSourceSpace(buildPalmMarks(acceptedLines(r), NO_MOUNTS), frame),
+                  view,
                 ),
               }
             }),
           )
-
           break
         }
+      }
+
+      if (addTo) {
+        const rec = await getRecord(addTo)
+        if (!rec) throw new Error('原来那份记录找不到了，可能已经删掉')
+        const before = rec.photos ?? [rec.envelope]
+        const added = env
+        if (before.some((p) => isSamePhoto(p, added))) {
+          throw new Error('这张之前已经加过了，点「重拍」换一张')
+        }
+        if (!sameHand(before[0], added)) {
+          throw new Error('原来看的是另一只手。合看要同一只手，点「重拍」换一张，或在上面改一下是哪只手')
+        }
+        const photos = [...before, env].slice(-MAX_PHOTOS)
+        env = combinePhotos(photos)
+        // 原来的解读是照旧结论写的，一并作废
+        await updateRecord(addTo, { envelope: env, photos, report: '' })
       }
 
       setEnvelope(env)
@@ -687,8 +646,6 @@ export function Capture() {
       setError(e instanceof Error ? e.message : '特征计算失败，换一张照片试试')
     }
   }
-
-  const correctionsRef = useRef<Partial<Record<PalmLineName, P2[]>>>({})
 
   function releaseAll() {
     for (const c of capturedRef.current) {
@@ -761,35 +718,10 @@ export function Capture() {
     )
   }
 
-  /* ---------------- 掌纹校正 ---------------- */
-  if (stage === 'correct' && palm && palmView) {
-    return (
-      <div className="page px-6 pt-8 pb-10">
-        <Header name={spec.name} onBack={() => setStage('result')} backLabel="返回" />
-        <div className="rule-gold my-6" />
-        <PalmLineCorrector
-          analysis={palm}
-          image={palmView.image}
-          view={palmView.view}
-          frame={palmView.frame}
-          missing={palmMissing}
-          accent={spec.accent}
-          onDone={(c) => {
-            correctionsRef.current = c
-            setPalm(null)
-            // 取景图是一张手掌照，用完就放 —— 报告页那份由 store 单独持有
-            setPalmView(null)
-            void finish()
-          }}
-        />
-      </div>
-    )
-  }
-
   /* ---------------- 结果页 ---------------- */
   if (stage === 'result' && result && preview) {
     const points = result.landmarks.map((p) => ({ x: p.x, y: p.y }))
-    const isLast = shotIndex + 1 >= spec.shots.length
+    const isLast = Boolean(addTo) || shotIndex + 1 >= spec.shots.length
     return (
       <div className="page flex flex-col px-6 pt-8 pb-10">
         <Header name={spec.name} onBack={retake} backLabel="重拍" />
@@ -805,6 +737,8 @@ export function Capture() {
             candidates={review.candidates}
             onChange={(value) => setReview({ ...review, value })}
           />
+        ) : palm ? (
+          <PalmReview image={palm.analysis.normalized} flip={palm.analysis.thumbRight} review={palm.review} onChange={setHand} />
         ) : (
           <div className="card relative mb-5 overflow-hidden">
             <img src={preview} alt="" className="block w-full" />
@@ -913,7 +847,7 @@ export function Capture() {
   if (stage === 'loading' || stage === 'building') {
     const phaseLabel =
       progress?.phase === 'palm'
-        ? '正在提取掌纹'
+        ? '正在描掌纹'
         : stage === 'building'
           ? '正在计算特征'
           : progress?.phase === 'wasm'
@@ -940,7 +874,7 @@ export function Capture() {
           {progress?.phase === 'model'
             ? `模型约 ${formatMb(totalBytes([currentShot!.detector]))}，只需下载一次`
             : progress?.phase === 'palm'
-              ? '掌纹提取在后台线程进行，稍等几秒'
+              ? '马上就好，描完请你看一眼对不对'
               : '全部在你的设备上完成'}
         </p>
       </div>
@@ -959,10 +893,10 @@ export function Capture() {
 
       {!cameraOn && (
       <>
-      <h2 className="font-title mb-4 text-lg tracking-[0.1em]">{addTo ? '再来一张同一个人的' : currentShot!.title}</h2>
+      <h2 className="font-title mb-4 text-lg tracking-[0.1em]">{addTo ? (spec.type === 'shouxiang' ? '再来一张同一只手的' : '再来一张同一个人的') : currentShot!.title}</h2>
 
       {/* 惯用手：只有手相要问，且在第一张之前问 —— 它决定哪只手论后天 */}
-      {type === 'shouxiang' && shotIndex === 0 && (
+      {type === 'shouxiang' && shotIndex === 0 && !addTo && (
         <div className="mb-6">
           <HandednessPicker
             value={subject.dominantHand}

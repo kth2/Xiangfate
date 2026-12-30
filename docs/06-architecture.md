@@ -39,7 +39,7 @@ codegen 与心智负担。已采用 **React Router 7**（`createBrowserRouter` +
 #### ② 掌纹管线自研，不引入 OpenCV.js
 
 **理由**：OpenCV.js 完整包 ~8–9 MB（WASM），几乎等于三个 MediaPipe 模型的总和，
-而我们只需要其中 5 个算子：CLAHE、Gabor 卷积、自适应阈值、形态学、Zhang-Suen 细化。
+而我们只需要高斯平滑、二阶导与一次动态规划。
 手写这 5 个算子约 400 行 TypeScript，跑在 Web Worker + OffscreenCanvas 里，
 体积 < 15 KB。对 PWA 首屏与安装体积的收益是决定性的。
 **风险**：自研算子需要写单元测试（用合成图像验证）。已列入实现清单。
@@ -131,8 +131,10 @@ Xiangfate/
     │   ├── shouxiang/
     │   │   ├── landmarks.ts
     │   │   ├── normalize.ts             # 单应变换 → 标准掌画布
-    │   │   ├── palmlines.ts             # 掌纹归类与度量
-    │   │   ├── mounts.ts                # 掌丘
+    │   │   ├── palmlines.ts             # 三条主线的度量
+    │   │   ├── trace.ts                 # 三大主线追踪
+    │   │   ├── review.ts                # 核对（拖线）的数据
+    │   │   ├── master.ts                # 手相直断
     │   │   ├── metrics.ts
     │   │   ├── rules.ts
     │   │   ├── thresholds.ts
@@ -161,7 +163,7 @@ Xiangfate/
     │   ├── trace.ts                     # 骨架 → polyline
     │   └── homography.ts
     ├── workers/
-    │   └── palmline.worker.ts           # 掌纹管线（cv/* 的编排）
+    │   └── palmline.worker.ts           # 跑 shouxiang/trace
     ├── mediapipe/
     │   ├── loader.ts                    # 懒加载 + Cache Storage 持久化
     │   ├── face.ts
@@ -199,7 +201,7 @@ Xiangfate/
     │   │   └── Settings.tsx
     │   ├── components/
     │   │   ├── LandmarkOverlay.tsx      # 关键点/掌线/骨架叠加层
-    │   │   ├── PalmLineCorrector.tsx    # 掌纹手动校正
+    │   │   ├── PalmReview.tsx           # 拍完核对掌纹
     │   │   ├── ScoreCard.tsx
     │   │   ├── FeatureList.tsx
     │   │   ├── ReportSection.tsx
@@ -286,7 +288,7 @@ FollowUpChat（多轮追问）
 | 模型加载（首次） | 面相 3.6 MB / 手相 7.5 MB / 体相 5.5 MB（+ wasm 11.7 MB，四类共用一次） | 懒加载 + 进度条 + Cache 持久化 |
 | 模型加载（二次） | < 300 ms | Cache Storage |
 | 关键点检测 | < 300 ms（IMAGE 模式） | GPU delegate，失败回落 CPU |
-| 掌纹管线 | < 500 ms | Web Worker + OffscreenCanvas + 可分离 Gabor 核 |
+| 掌纹管线 | < 500 ms | Web Worker |
 | 特征规则计算 | < 20 ms | 纯数值运算 |
 | AI 首字延迟 | < 2 s | 流式；Prompt 控制在 ≈ 2.2k token |
 | 报告完整生成 | < 15 s | — |
@@ -323,7 +325,7 @@ ALLOWED_ORIGINS=https://xiangfate.vercel.app
 
 | 层 | 工具 | 覆盖 |
 |---|---|---|
-| CV 算子 | Vitest | 合成图像（已知答案的直线/圆弧）验证 Gabor / 细化 / 追踪 |
+| CV 算子 | Vitest | 合成图像（已知答案的三条线、纯噪点）验证追踪 |
 | 度量函数 | Vitest | 固定 landmark 数组 → 期望数值（黄金测试） |
 | 规则映射 | Vitest | 阈值边界值全覆盖（每条规则的 band 分界点） |
 | guard | Vitest | 禁用词、缺标题、超长、`unavailable` 泄漏的用例 |
@@ -352,7 +354,7 @@ ALLOWED_ORIGINS=https://xiangfate.vercel.app
 9. ✅ 面相全链路（度量 → 规则 → JSON → Prompt → 报告），作为其他三类的模板
 10. ✅ 体相（worldLandmarks 米制比例 + 可选自评）
 11. ✅ 骨相（复用面相与体相的 metrics；不可观测的骨显式标记）
-12. ✅ 手相（`cv/*` 全套自研算子 + Worker + 掌纹校正 UI）
+12. ✅ 手相（主线追踪 + Worker + 核对）
 13. ✅ `core/guard.ts` 输出后置校验、历史记录（IndexedDB）
 
 ### 第四步（进行中）

@@ -73,13 +73,11 @@ export function buildPalmMarks(
   }
 
   for (const name of LINE_ORDER) {
-    n += 1
     const L = lines.get(name)
+    // 没描到的不列：为什么没有，核对页与「依据」页会说
+    if (!L || L.points.length < 2) continue
+    n += 1
     const featureId = lineFeatureId(name)
-    if (!L || L.points.length < 2) {
-      marks.push({ n, name, kind: 'line', featureId, anchor: null })
-      continue
-    }
     const anchor = pickAnchor(L.points, placed)
     placed.push(anchor)
     marks.push({ n, name, kind: 'line', featureId, anchor, path: L.points })

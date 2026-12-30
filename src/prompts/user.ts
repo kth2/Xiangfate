@@ -3,7 +3,7 @@
  * 追问部分另注入 docs/xiangshu-qa-knowledge.md 的主题应对方向。
  */
 
-import { masterBlock } from '@/modules/mianxiang/master'
+import { readingBlock } from '@/modules/reading'
 import { configurationBlock } from '@/core/configuration'
 import { buildOutline, type Outline } from '@/core/outline'
 import { ANSWER_STRUCTURE, detectTopics, TOPIC_GUIDES, TYPE_QA_NOTES } from '@/core/qa'
@@ -48,41 +48,23 @@ const HEAD: Record<AnalysisType, string> = {
   shouxiang: `【本次解读类型】手相
 
 【数据来源说明】
-手型与指形来自 MediaPipe Hand Landmarker 的 21 个关节点测量；
-掌线（掌纹）来自设备端的图像处理管线：先用关节点把手掌透视校正到标准掌面，
-再经局部对比增强与方向滤波提取纹路，最后按位置先验归类到各主线。
-全部在浏览器本地完成，照片未上传。
+手型与指形来自手部 21 个关节点；三大主线（生命、智慧、感情）是在摆正的掌面上追踪出来的，
+并且用户在出报告前亲眼核对过，可以拖动修正。全部在本机完成，照片未上传。
 
 【解读重点】
-  1. 手型（原始手/方形手/圆形手/锥形手/精神手）——先定基本气质
-  2. 四大主线：生命线、智慧线、感情线、命运线；太阳线与婚姻线如有则简述
-  3. 五指长短与指节
-  4. 掌丘——重点谈 high 与 low 的丘
-  5. 先天／后天对照——依 derived.handContrast，不要自己按左右分派（见下）
+  1. 手型定底子
+  2. 三大主线：看的是走势、长短、彼此的间距，**没有量深浅、断续、分叉**，不要提这些
+  3. 断掌、命运线、两线分开：由用户核对时亲口确认，写「你核对时说……」
+  4. 掌丘、太阳线、婚姻线、拇指：这次一律没有数据，不得谈论
+  5. 生命线说的是精力与耐力，与寿命无关，第一次提到就要说明
+  6. 感情线说的是动情的性子。有没有对象、谈过几次、结没结婚，一律看不出来，不得推断，也不要默认对方有伴侣
 
-【关于掌线检测的重要说明】
-derived.lineDetection 记录了每条主线的检测情况：
-  · detected=false 的线：请按传统相法中「该线不显」的情形来谈，
-    这在相学上本身就有其含义（例如命运线不显主不拘固定轨道），
-    但**不要**假装它被测到了，也不要描述它的长短深浅。
-  · corrected=true 的线：该线由用户手动校正确认，可正常解读，
-    但请在「特征识别」中以「（经你本人确认）」标注一次。
-  · handsCaptured 只有一只手时，不要对另一只手作任何推测，
-    并在运势段说明「本次仅测一手，先天/后天对照暂缺」。
-
-【关于左右手 —— 请严格照 derived.handContrast 来，不要自己分派】
-相书说「左手先天、右手后天」，它给的理由是**右手为行事之手**。
-这个理由随利手而转：左撇子的行事之手是左手，先天后天因此要跟着调过来。
-所以**不要**按左右硬套，一律读 derived.handContrast：
-  · handContrast.dominant  —— 用户自己答的惯用手，它论**后天**
-  · handContrast.innateSide —— 另一只手，它论**先天**
-  · handContrast.items[]   —— 两手都测到的线，逐条给出「后天 − 先天」之差：
-      dLengthRatio / dDepth / dContinuity 三个分量，正值表示惯用手那条更长／更深／更连续。
-      notable=false 的条目差异不显著，**不要**拿它铺陈成一段。
-  · handContrast 为 null（只拍一只手，或用户没答惯用手）：如实说对照暂缺，
-    **不得**用左右去猜谁是后天。
-另外：报告正文的各项断语全部出自**惯用手**那一只，不要把它们说成另一只手的。
-两手之间只谈**差异**，不要评「哪只手更好」—— 那不是相法，是排行榜。`,
+【左右手】
+只照 derived.handContrast 来，不要自己按左右分派：
+  · dominant 是惯用手，论后天；innateSide 是另一只手，论先天
+  · items[] 逐项给出两只手各读作什么（innate / acquired）。notable=true 的才值得展开
+  · handContrast 为 null：说一句对照暂缺即可，不得猜哪只是后天
+正文断语全部出自惯用手那只（没答惯用手时，出自第一张）。两手只谈差异，不评哪只更好。`,
 
   guxiang: `【本次解读类型】骨相
 
@@ -275,7 +257,7 @@ ${salienceBlock(outline)}
 
 ${env.configurations ? configurationBlock(env.configurations) : ''}
 
-${env.analysisType === 'mianxiang' ? masterBlock(env) : ''}
+${readingBlock(env)}
 
 【结构化特征数据】
 ${JSON.stringify(trimEnvelope(env), null, 1)}

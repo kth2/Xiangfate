@@ -2,14 +2,14 @@
  * 掌纹 Worker 的主线程封装。单例 Worker + 请求 id 配对。
  */
 
-import type { Polyline } from '@/cv/trace'
+import type { TracedLine } from '@/modules/shouxiang/trace'
 import type { PalmLineError, PalmLineResponse } from './palmline.worker'
 
 let worker: Worker | null = null
 let nextId = 1
 const pending = new Map<
   number,
-  { resolve: (r: { lines: Polyline[]; response: Float32Array; ms: number }) => void; reject: (e: Error) => void }
+  { resolve: (r: { lines: TracedLine[]; ms: number }) => void; reject: (e: Error) => void }
 >()
 
 function getWorker(): Worker {
@@ -20,7 +20,7 @@ function getWorker(): Worker {
       if (!p) return
       pending.delete(e.data.id)
       if (e.data.ok) {
-        p.resolve({ lines: e.data.lines, response: e.data.response, ms: e.data.ms })
+        p.resolve({ lines: e.data.lines, ms: e.data.ms })
       } else {
         p.reject(new Error(e.data.error))
       }
@@ -36,7 +36,7 @@ function getWorker(): Worker {
 export function extractPalmLines(
   image: ImageData,
   timeoutMs = 20000,
-): Promise<{ lines: Polyline[]; response: Float32Array; ms: number }> {
+): Promise<{ lines: TracedLine[]; ms: number }> {
   const w = getWorker()
   const id = nextId++
 

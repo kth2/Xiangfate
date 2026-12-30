@@ -1,7 +1,7 @@
 /** 几张合看，以及白话对照 */
 
 import { describe, expect, it } from 'vitest'
-import { combinePhotos } from '@/modules/mianxiang/combine'
+import { combinePhotos } from '@/modules/reading'
 import { FACE_CONFIGURATIONS } from '@/modules/mianxiang/configurations'
 import { buildDigest, retakeTips } from '../digest'
 import { plainOf, plainOfLabel } from '../plain'

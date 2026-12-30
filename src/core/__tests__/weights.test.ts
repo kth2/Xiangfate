@@ -91,6 +91,8 @@ function extractFeatureIds(src: string): string[] {
     for (const id of expandTemplate(m[1], m[2], m[3])) out.add(id)
   }
   for (const m of src.matchAll(new RegExp(`const id = '(${ID_CHARS})'`, 'g'))) out.add(m[1])
+  // 手相的规则表 `{ key: 'lifeEnd', id: 'hand.line.life', … }` 与 tell('hand.said.fate', …)
+  for (const m of src.matchAll(new RegExp(`(?:key: '\\w+', id: |\\btell\\()'(${ID_CHARS})'`, 'g'))) out.add(m[1])
 
   /**
    * id 构造器：`export const lineFeatureId = (name: X): string => `hand.line.${LINE_ID[name]}``
