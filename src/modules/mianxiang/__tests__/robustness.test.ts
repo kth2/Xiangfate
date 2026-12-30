@@ -12,7 +12,7 @@
 import { describe, expect, it } from 'vitest'
 import type { P3 } from '@/core/geom'
 import { collectVerdicts } from '@/core/verdicts'
-import { computeFaceMetrics } from '../metrics'
+import { computeFaceMetrics, computeFrontalMetrics, type FaceMetrics } from '../metrics'
 import { applyFaceRules } from '../rules'
 import { IMG_H, IMG_W, projectCanonical } from './canonical'
 
@@ -53,9 +53,9 @@ function scale(lm: P3[], k: number): P3[] {
   }))
 }
 
-function verdictsOf(lm: P3[]): string[] {
+function verdictsOf(lm: P3[], measure: (lm: P3[], w: number, h: number) => FaceMetrics = computeFrontalMetrics): string[] {
   const { features } = applyFaceRules({
-    m: computeFaceMetrics(lm, IMG_W, IMG_H),
+    m: measure(lm, IMG_W, IMG_H),
     qualityFactor: 0.9,
     complexionFactor: 0,
     detectorScore: 0.95,
@@ -92,28 +92,25 @@ describe('小幅位姿扰动下的断语稳定性', () => {
   })
 
   /**
-   * 这两条不是断言「转多少度都不变」，而是记录**从哪个角度开始变**。
-   * 失败时说明某条阈值贴得太近，应当调阈值或降置信度，而不是改这个测试。
-   *
-   * 门槛在 2026-08 的阈值收窄后往上挪了一截：yaw 原来 20° 就会翻，
-   * 现在到 30° 都不动、35° 才变。同一次收窄也让「目光清明」这条贵格
-   * 第一次变得可达（原判线在解剖上几乎到不了，见 T.openness）。
-   * pitch 仍然敏感得多 —— 抬头低头直接改三停与鼻部的投影长度。
+   * 线上先把头转正再量，所以理想的三维点转多少度都不该改变断语。
+   * 真实照片里 z 是估出来的，做不到这么干净 —— 因此转过 18° 仍会停判脸型与五眼
+   * （见 limits.ts），这里只证明「转正」这一步的几何是对的。
    */
-  it('yaw 大到 35° 才会改变断语 —— 记录门槛，证明上面的稳定不是空转', () => {
-    expect(verdictsOf(rotate(LM, { yaw: 30 }))).toEqual(BASE)
-    expect(verdictsOf(rotate(LM, { yaw: 35 }))).not.toEqual(BASE)
-  })
-
-  it('pitch 15° 就会改变断语 —— 俯仰比偏转敏感得多', () => {
-    expect(verdictsOf(rotate(LM, { pitch: 15 }))).not.toEqual(BASE)
+  it.each([
+    ['yaw 35°', { yaw: 35 }],
+    ['pitch 15°', { pitch: 15 }],
+    ['yaw 25° + pitch 10° + roll 10°', { yaw: 25, pitch: 10, roll: 10 }],
+  ])('%s：转正后断语不变，不转正就会变', (_name, r) => {
+    const turned = rotate(LM, r)
+    expect(verdictsOf(turned)).toEqual(BASE)
+    expect(verdictsOf(turned, computeFaceMetrics)).not.toEqual(verdictsOf(LM, computeFaceMetrics))
   })
 })
 
 describe('判线余量', () => {
   it('贴近判线的项，置信度被压低且证据里说明了', () => {
     const { features } = applyFaceRules({
-      m: computeFaceMetrics(LM, IMG_W, IMG_H),
+      m: computeFrontalMetrics(LM, IMG_W, IMG_H),
       qualityFactor: 1,
       complexionFactor: 0,
       detectorScore: 1,

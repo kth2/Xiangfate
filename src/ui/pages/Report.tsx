@@ -4,7 +4,7 @@ import { TYPE_SPECS } from '@/core/registry'
 import { CrisisInterrupt, AnalysisSession, createProvider } from '@/ai/session'
 import { friendlyError } from '@/ai/provider'
 import { appendFollowUp, getRecord, saveRecordIfAbsent, updateRecord } from '@/db/idb'
-import { buildDigest, buildShareText } from '@/core/digest'
+import { buildDigest, buildShareText, retakeTips } from '@/core/digest'
 import { useAnalysis } from '@/store/analysis.store'
 import { useIsConfigured, useSettings } from '@/store/settings.store'
 import { BANNER, CARE_CARD, FULL_DISCLAIMER, SHORT_DISCLAIMER } from '@/copy/disclaimer.zh-CN'
@@ -359,7 +359,7 @@ export function Report() {
           style={{ borderColor: 'var(--line-strong)' }}
         />
 
-        <DigestCard digest={digest} />
+        <DigestCard digest={digest} tips={retakeTips(envelope)} />
 
         <div ref={tabsRef} role="tablist" aria-label="报告内容" className="grid grid-cols-2 border-b" style={{ borderColor: 'var(--line)' }}>
           {(

@@ -211,6 +211,8 @@ confidence = qualityFactor × detectorScore × methodPrior
 | `r下` ≥ 0.38 | `high` | **地阁方圆 / 下停有余** | 晚运厚实，重根基与不动产 | 麻衣神相 |
 | `r下` ≤ 0.29 | `low` | **下停尖削** | 晚年宜早作规划，宜养生 | 柳庄相法 |
 
+> ✅ **2026-12 已接入头发分割**（`hairline.ts`）：量得到发际就用实测值，盖住或没拍全就不判三停，用户可在核对步骤拖动修正。下面是当初的说明。
+>
 > ⚠️ **发际线警告**：landmark 10 是 Face Mesh 网格顶端，与真实发际线有偏差（额头高/发际后移者尤甚）。`upperCourt` 的 `methodPrior` 只给 **0.65**。可选增强：加载 `ImageSegmenter`（selfie multiclass，含 hair 类）取头发/皮肤边界作为真实发际线，此时 `methodPrior` 提到 0.9。
 
 ### 1.2 五眼

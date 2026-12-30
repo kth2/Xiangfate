@@ -71,7 +71,9 @@ export default defineConfig({
             },
           },
           {
-            urlPattern: ({ url }: { url: URL }) => url.pathname.startsWith('/mediapipe/wasm/'),
+            // /models/ 放的是头发分割模型（0.8MB），与 wasm 同源，一起缓存
+            urlPattern: ({ url }: { url: URL }) =>
+              url.pathname.startsWith('/mediapipe/wasm/') || url.pathname.startsWith('/models/'),
             handler: 'CacheFirst',
             options: {
               cacheName: 'mediapipe-wasm',

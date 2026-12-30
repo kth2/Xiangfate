@@ -172,11 +172,17 @@ export function analyzeComplexion(
 }
 
 /** 全图中位明度 L*（0–100）。比 image.ts 的 0–255 亮度更贴近人眼感知，用于光照门控 */
-export function meanLuminanceLab(img: ImageData, step = 8): number {
+export function meanLuminanceLab(
+  img: ImageData,
+  step = 8,
+  box: { x0: number; y0: number; x1: number; y1: number } = { x0: 0, y0: 0, x1: 1, y1: 1 },
+): number {
   const { width, height, data } = img
   const Ls: number[] = []
-  for (let y = 0; y < height; y += step) {
-    for (let x = 0; x < width; x += step) {
+  const xEnd = Math.min(width, Math.round(box.x1 * width))
+  const yEnd = Math.min(height, Math.round(box.y1 * height))
+  for (let y = Math.max(0, Math.round(box.y0 * height)); y < yEnd; y += step) {
+    for (let x = Math.max(0, Math.round(box.x0 * width)); x < xEnd; x += step) {
       const i = (y * width + x) * 4
       Ls.push(rgbToLab(data[i], data[i + 1], data[i + 2]).L)
     }

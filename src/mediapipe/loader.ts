@@ -50,7 +50,7 @@ let filesetPromise: Promise<FilesetResolverType extends never ? never : object> 
  */
 export const WASM_BASE = `${import.meta.env.BASE_URL}mediapipe/wasm`.replace(/\/{2,}/g, '/')
 
-async function getFileset(onProgress?: ProgressHandler, detector?: DetectorKind) {
+export async function getFileset(onProgress?: ProgressHandler, detector?: DetectorKind) {
   if (!filesetPromise) {
     filesetPromise = (async () => {
       onProgress?.({ detector: detector ?? 'face', ratio: null, phase: 'wasm' })

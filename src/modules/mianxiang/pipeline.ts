@@ -21,9 +21,20 @@ import { toImageData } from '@/core/image'
 import { eulerFromMatrix, type DetectResult } from '@/mediapipe/detect'
 import { COMPLEXION_REGIONS } from './landmarks'
 import { computeFace3DFeatures } from './features'
-import { detectMoles, measureEyeBag, measureNasolabial } from './marks'
-import { browDensity, browTailDispersion, computeFaceMetrics } from './metrics'
+import {
+  detectMoles,
+  eyewearScore,
+  measureEyeBag,
+  measureNasolabial,
+  type Mole,
+  type MoleResult,
+} from './marks'
+import { findHairline, type HairMask, type Hairline } from './hairline'
+import { faceLimits, limitFor, SMILE, smileOf } from './limits'
+import { browDensity, browTailDispersion, computeFrontalMetrics } from './metrics'
 import { applyFaceRules } from './rules'
+import { COURT_DEV } from './thresholds'
+import type { P3 } from '@/core/geom'
 
 export interface BuildInput {
   detection: DetectResult
@@ -35,6 +46,37 @@ export interface BuildInput {
    * 不给则完全等同于单张照片的旧行为 —— 相册上传走的就是这条路。
    */
   extraDetections?: DetectResult[]
+  /** 拍完之后「核对」那一步的结果。不给则按没量到真发际、没戴眼镜处理 */
+  review?: FaceReview
+}
+
+/** 机器先猜、用户可改的几件事。它们都是看一眼就知道、机器却容易错的 */
+export interface FaceReview {
+  /** null = 头发模型没用上 */
+  hairline: Hairline | null
+  glasses: boolean
+  /** 用户认可的痣 */
+  moles: Mole[]
+}
+
+/** 有框眼镜 ≥ 0.57，没戴 ≤ 0.31（122 张实测，中间没有重叠） */
+const EYEWEAR = 0.43
+
+/** 机器的初步判断，交给界面让用户核对。moles 只是候选，默认一颗都不算 */
+export function proposeReview(
+  img: ImageData,
+  landmarks: P3[],
+  hair: HairMask | null,
+): { review: FaceReview; candidates: Mole[] } {
+  const glasses = eyewearScore(img, landmarks) >= EYEWEAR
+  return {
+    review: {
+      hairline: hair ? findHairline(hair, landmarks, img.width, img.height, img) : null,
+      glasses,
+      moles: [],
+    },
+    candidates: detectMoles(img, landmarks, { hair, glasses }).moles,
+  }
 }
 
 export function buildMianxiangEnvelope({
@@ -42,6 +84,7 @@ export function buildMianxiangEnvelope({
   bitmap,
   subject,
   extraDetections,
+  review,
 }: BuildInput): AnalysisEnvelope {
   const { landmarks, blendshapes, transformMatrix, detectorScore } = detection
   const img = toImageData(bitmap)
@@ -53,12 +96,21 @@ export function buildMianxiangEnvelope({
   const faceWidthPx = (Math.max(...xs) - Math.min(...xs)) * bitmap.width
 
   // 额头遮挡：网格顶端附近的暗度远高于额中 → 多半是头发压下来了
-  const foreheadOccluded = detectForeheadOcclusion(img, landmarks)
+  const foreheadOccluded = review
+    ? review.hairline?.status === 'covered'
+    : detectForeheadOcclusion(img, landmarks)
   const occlusion: OcclusionKind[] = foreheadOccluded ? ['hair_covers_forehead'] : []
+  if (review?.glasses) occlusion.push('glasses')
 
   const { quality, qualityFactor, complexionFactor } = assessQuality({
     img,
     subjectWidthPx: faceWidthPx,
+    subjectBox: {
+      x0: Math.min(...xs),
+      y0: Math.min(...landmarks.map((p) => p.y)),
+      x1: Math.max(...xs),
+      y1: Math.max(...landmarks.map((p) => p.y)),
+    },
     pose,
     blendshapes,
     occlusion,
@@ -69,8 +121,12 @@ export function buildMianxiangEnvelope({
    * 像素类的活（气色、眉毛浓密、痣、卧蚕、法令）仍只在代表帧上跑一次 ——
    * 那几项吃的是同一张图的同一片像素，多跑几遍不会更准，只会更慢。
    */
-  const frameSamples = [landmarks, ...(extraDetections ?? []).map((d) => d.landmarks)].map((lm) =>
-    computeFaceMetrics(lm, bitmap.width, bitmap.height),
+  const hl = review?.hairline
+  // 看得到发际，或额头一直伸到画面外（只知道下限）
+  const hairlineRatio =
+    hl && (hl.status === 'measured' || (hl.status === 'unseen' && hl.bounded)) ? hl.ratio : undefined
+  const frameSamples = [detection, ...(extraDetections ?? [])].map((d) =>
+    computeFrontalMetrics(d.landmarks, bitmap.width, bitmap.height, d.transformMatrix, hairlineRatio),
   )
   const m = medianOfSamples(frameSamples)
   const stability = stabilityOf(frameSamples)
@@ -101,9 +157,31 @@ export function buildMianxiangEnvelope({
     },
   }
 
+  const limits = faceLimits({ blendshapes, glasses: review?.glasses, yaw: pose?.yaw })
+  const lowerBound = hl?.status === 'unseen'
+  if (review && !limits['face.threeCourts']) {
+    if (!hairlineRatio) {
+      limits['face.threeCourts'] = {
+        label: '三停',
+        detail: foreheadOccluded
+          ? '额头被头发或帽子盖住，量不到发际线。把额头露出来再拍就能看'
+          : '没找到发际线，上停量不出来',
+      }
+    } else if (lowerBound && m.threeCourts.dev.upper < COURT_DEV) {
+      limits['face.threeCourts'] = {
+        label: '三停',
+        detail: '头顶没有拍进画面，上停量不完整。退后一点再拍就能看',
+      }
+    }
+  }
+
   // 痣、卧蚕、法令纹：三项都吃像素，画质太差时干脆不测（rules 会如实标 unavailable）
   const pixelsUsable = qualityFactor > 0.35
-  const moles = pixelsUsable ? detectMoles(img, landmarks) : null
+  const moles: MoleResult | null = review
+    ? { moles: review.moles, failed: null }
+    : pixelsUsable
+      ? detectMoles(img, landmarks)
+      : null
   const eyeBags = pixelsUsable
     ? { left: measureEyeBag(img, landmarks, 'left'), right: measureEyeBag(img, landmarks, 'right') }
     : null
@@ -124,6 +202,7 @@ export function buildMianxiangEnvelope({
     imgWidth: bitmap.width,
     imgHeight: bitmap.height,
     transformMatrix,
+    hairlineRatio,
     qualityFactor,
     detectorScore: effectiveScore,
   })
@@ -139,10 +218,26 @@ export function buildMianxiangEnvelope({
     moles,
     eyeBags,
     nasolabial,
+    limits,
+    courtIsLowerBound: Boolean(lowerBound && hairlineRatio),
+    smiling: smileOf(blendshapes) > SMILE,
+    molesConfirmed: Boolean(review),
   })
 
   // 3D 项同样要过置信度门槛，走同一个分流入口
-  const partitioned3d = partitionByConfidence(face3d.features)
+  // 二维那边不判的，三维同名的数值也一并撤下，免得组合规则又拿去用
+  const partitioned3d = partitionByConfidence(
+    face3d.features.filter(
+      (x) =>
+        !limitFor(limits, x.id) &&
+        !limitFor(limits, x.id.replace(/^face3d/, 'face')) &&
+        !(limits['face.nose.alar'] && x.id.startsWith('face3d.nose.alar')),
+    ),
+  )
+  const boneFlesh = limits['face3d.boneFlesh']
+  if (boneFlesh) {
+    unavailable.push({ id: 'face3d.boneFlesh', label: boneFlesh.label, reason: 'low_confidence', detail: boneFlesh.detail })
+  }
 
   /**
    * 组合成象。放在这里而不是 rules.ts —— 组合要同时看二维与三维两批特征，

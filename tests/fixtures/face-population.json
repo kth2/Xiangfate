@@ -1,0 +1,197 @@
+{
+ "note": "33 人（公开照片，表情平静、|yaw|<25°）转正后度量的 [中位数, 稳健标准差]；三停只取发际量得到的 24 人。只有汇总数，不含任何个人数据。",
+ "stats": {
+  "fiveEye": [
+   5.3034,
+   0.29
+  ],
+  "innerGap": [
+   1.2391,
+   0.1134
+  ],
+  "brow.left.lenRatio": [
+   1.6802,
+   0.0849
+  ],
+  "brow.left.curvature": [
+   0.1555,
+   0.0177
+  ],
+  "brow.left.tilt": [
+   0.8983,
+   1.1726
+  ],
+  "brow.left.innerHigher": [
+   -0.0083,
+   0.011
+  ],
+  "brow.left.gapRatio": [
+   0.9491,
+   0.0579
+  ],
+  "brow.right.lenRatio": [
+   1.7044,
+   0.0874
+  ],
+  "brow.right.curvature": [
+   0.1563,
+   0.0155
+  ],
+  "brow.right.tilt": [
+   1.1205,
+   1.4825
+  ],
+  "brow.right.innerHigher": [
+   -0.0106,
+   0.0138
+  ],
+  "brow.right.gapRatio": [
+   0.9491,
+   0.0579
+  ],
+  "eye.left.aspect": [
+   0.3477,
+   0.0673
+  ],
+  "eye.left.width": [
+   0.307,
+   0.0106
+  ],
+  "eye.left.canthalTilt": [
+   2.2931,
+   2.4946
+  ],
+  "eye.left.openness": [
+   0.7561,
+   0.1372
+  ],
+  "eye.right.aspect": [
+   0.3213,
+   0.0574
+  ],
+  "eye.right.width": [
+   0.3104,
+   0.0102
+  ],
+  "eye.right.canthalTilt": [
+   2.4668,
+   2.3331
+  ],
+  "eye.right.openness": [
+   0.7047,
+   0.1324
+  ],
+  "nose.len": [
+   0.5668,
+   0.0324
+  ],
+  "nose.alarWidth": [
+   0.458,
+   0.0237
+  ],
+  "nose.aspect": [
+   0.808,
+   0.074
+  ],
+  "nose.bridgeDeviation": [
+   0.0075,
+   0.0061
+  ],
+  "nose.bridgeHeight": [
+   0.3889,
+   0.0991
+  ],
+  "nose.tipFullness": [
+   0.3536,
+   0.053
+  ],
+  "nose.tipDroop": [
+   0.019,
+   0.0035
+  ],
+  "mouth.width": [
+   0.5769,
+   0.033
+  ],
+  "mouth.widthOverAlar": [
+   1.2484,
+   0.0751
+  ],
+  "mouth.lipThickness": [
+   0.1805,
+   0.0361
+  ],
+  "mouth.upperLower": [
+   0.6818,
+   0.0875
+  ],
+  "mouth.cornerLift": [
+   -0.0185,
+   0.02
+  ],
+  "mouth.philtrumLen": [
+   0.1874,
+   0.0235
+  ],
+  "contour.faceWidth": [
+   1.6276,
+   0.0671
+  ],
+  "contour.faceHeight": [
+   1.907,
+   0.0393
+  ],
+  "contour.fw": [
+   0.8486,
+   0.0371
+  ],
+  "contour.zygoWidth": [
+   1.6124,
+   0.0611
+  ],
+  "contour.jawWidth": [
+   1.3123,
+   0.0648
+  ],
+  "contour.foreheadWidth": [
+   1.137,
+   0.0385
+  ],
+  "contour.templeWidth": [
+   1.5168,
+   0.0542
+  ],
+  "contour.jc": [
+   0.808,
+   0.0196
+  ],
+  "contour.fc": [
+   0.7068,
+   0.0171
+  ],
+  "contour.gonialAngle": [
+   130.3716,
+   2.6619
+  ],
+  "contour.chinRadius": [
+   0.6728,
+   0.0866
+  ],
+  "tianzhai": [
+   0.3116,
+   0.057
+  ],
+  "threeCourts.upper": [
+   0.3021,
+   0.0208
+  ],
+  "threeCourts.middle": [
+   0.3305,
+   0.0201
+  ],
+  "threeCourts.lower": [
+   0.3628,
+   0.0144
+  ]
+ }
+}

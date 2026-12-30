@@ -70,6 +70,7 @@ export interface FaceFrame {
   facePlane: Plane
   /** 中矢面：由镜像点对与中轴点拟合，对称性以它为基准 */
   midsagittal: Plane
+  hairlineRatio?: number
 }
 
 /** 帧内的「向前隆起」量，正 = 朝向镜头 */
@@ -81,6 +82,8 @@ export interface FrameInput {
   imgHeight: number
   /** MediaPipe 的 facialTransformationMatrixes[0].data，列主序 4×4 */
   transformMatrix?: number[]
+  /** 眉线→发际 ÷ 眉线→网格顶。见 hairline.ts；没有就由各处用固定系数外推 */
+  hairlineRatio?: number
 }
 
 export function buildFaceFrame({
@@ -88,6 +91,7 @@ export function buildFaceFrame({
   imgWidth,
   imgHeight,
   transformMatrix,
+  hairlineRatio,
 }: FrameInput): FaceFrame {
   /* ---------- 1. 等比空间 ---------- */
   // x 与 z 都按图宽归一化过，y 按图高；乘 aspect 把三轴拉回同一尺度
@@ -159,6 +163,7 @@ export function buildFaceFrame({
     poseFactor: +poseFactor.toFixed(3),
     facePlane,
     midsagittal,
+    ...(hairlineRatio ? { hairlineRatio } : {}),
   }
 }
 

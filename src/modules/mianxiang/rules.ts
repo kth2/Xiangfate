@@ -29,7 +29,8 @@ import type {
 import type { ComplexionResult } from '@/core/color'
 import { MOLE_SLUG, type EyeBagResult, type MolePosition, type MoleResult, type NasolabialResult } from './marks'
 import type { FaceMetrics, Side } from './metrics'
-import { T } from './thresholds'
+import { limitFor, neutralLabel, type Limits } from './limits'
+import { CONTOUR_NORM, COURT_DEV, COURT_TYPICAL, T } from './thresholds'
 
 export interface RuleInput {
   m: FaceMetrics
@@ -47,6 +48,13 @@ export interface RuleInput {
   eyeBags: Record<Side, EyeBagResult> | null
   /** 法令纹，左右各一 */
   nasolabial: Record<Side, NasolabialResult> | null
+  /** 这张照片上不该下判断的项目 */
+  limits?: Limits
+  /** 发际伸出画面，上停只知道「至少这么长」 */
+  courtIsLowerBound?: boolean
+  smiling?: boolean
+  /** 痣是用户逐颗确认过的 */
+  molesConfirmed?: boolean
 }
 
 export interface RuleOutput {
@@ -60,7 +68,7 @@ const bilateral = (l: number, r: number) => (l + r) / 2
 
 export function applyFaceRules(input: RuleInput): RuleOutput {
   const { m, qualityFactor, complexionFactor, detectorScore, complexion, browPixels } = input
-  const { moles, eyeBags, nasolabial } = input
+  const { moles, eyeBags, nasolabial, limits = {} } = input
   const drafts: DraftFeature[] = []
   const unavailable: UnavailableItem[] = []
 
@@ -88,18 +96,23 @@ export function applyFaceRules(input: RuleInput): RuleOutput {
   /* ============ 三停 ============ */
   const c = m.threeCourts
   // 发际线取自网格顶端，本就不准；被头发遮挡时进一步下调
-  const courtConf = conf('meshHairline', input.foreheadOccluded ? qualityFactor * 0.8 : qualityFactor)
+  const courtConf = conf(c.real > 0.5 ? 'contour' : 'meshHairline', input.foreheadOccluded ? qualityFactor * 0.8 : qualityFactor)
   const pct = (v: number) => `${(v * 100).toFixed(1)}%`
   const courtsStr = `${pct(c.upper)} : ${pct(c.middle)} : ${pct(c.lower)}`
 
-  if (c.maxDiff <= T.courtBalanceTol) {
+  const real = c.real > 0.5
+  const typical = `多数人约 ${pct(COURT_TYPICAL.upper)} : ${pct(COURT_TYPICAL.middle)} : ${pct(COURT_TYPICAL.lower)}`
+  const dominant = (['upper', 'middle', 'lower'] as const).reduce((a, b) => (c.dev[a] >= c.dev[b] ? a : b))
+  const balanced = c.maxDiff <= T.courtBalanceTol && !input.courtIsLowerBound
+  if (balanced) {
     push(
       'face.threeCourts.balance', '三停', '三停平均', 'balanced', courtsStr, 'measured', courtConf,
-      `上停 ${pct(c.upper)}，中停 ${pct(c.middle)}，下停 ${pct(c.lower)}，两两差值均不超过 ${pct(T.courtBalanceTol)}`,
+      real
+        ? `三停 ${courtsStr}，与${typical}相近`
+        : `上停 ${pct(c.upper)}，中停 ${pct(c.middle)}，下停 ${pct(c.lower)}，两两差值均不超过 ${pct(T.courtBalanceTol)}`,
       '一生运势平稳，各阶段无显著起落', '麻衣神相',
     )
   } else {
-    const dominant = (['upper', 'middle', 'lower'] as const).reduce((a, b) => (c[a] >= c[b] ? a : b))
     const CFG = {
       upper: { label: '天庭饱满', meaning: '早年得势，偏思虑型，学习与规划见长', src: '麻衣神相' as Classic },
       middle: { label: '中停丰隆', meaning: '中年主运，意志与执行力居优', src: '神相全编' as Classic },
@@ -108,11 +121,14 @@ export function applyFaceRules(input: RuleInput): RuleOutput {
     const cfg = CFG[dominant]
     push(
       `face.threeCourts.${dominant}`, '三停', cfg.label, 'high', courtsStr, 'measured', courtConf,
-      `${dominant === 'upper' ? '上' : dominant === 'middle' ? '中' : '下'}停占 ${pct(c[dominant])}，为三停之最（三停 ${courtsStr}）`,
+      real
+        ? `${dominant === 'upper' ? '上' : dominant === 'middle' ? '中' : '下'}停占 ${input.courtIsLowerBound ? '至少 ' : ''}${pct(c[dominant])}，长过${typical}`
+        : `${dominant === 'upper' ? '上' : dominant === 'middle' ? '中' : '下'}停占 ${pct(c[dominant])}，为三停之最（三停 ${courtsStr}）`,
       cfg.meaning, cfg.src,
     )
-    const weakest = (['upper', 'middle', 'lower'] as const).reduce((a, b) => (c[a] <= c[b] ? a : b))
-    if (c[weakest] <= T.court.lo) {
+    const weakest = (['upper', 'middle', 'lower'] as const).reduce((a, b) => (c.dev[a] <= c.dev[b] ? a : b))
+    // 上停只知道下限时，另两停的占比也只是上限，不拿来说「偏窄」
+    if (!input.courtIsLowerBound && (real ? c.dev[weakest] <= -COURT_DEV : c[weakest] <= T.court.lo)) {
       const WCFG = {
         upper: { label: '上停偏窄', meaning: '传统主早年少荫庇，祖业父荫薄，须自立门户' },
         middle: { label: '中停平和', meaning: '传统主中年运势平平，进取之力稍逊，宜借外缘' },
@@ -121,7 +137,7 @@ export function applyFaceRules(input: RuleInput): RuleOutput {
       push(
         `face.threeCourts.${weakest}Weak`, '三停', WCFG[weakest].label, 'low', pct(c[weakest]),
         'measured', courtConf,
-        `${weakest === 'upper' ? '上' : weakest === 'middle' ? '中' : '下'}停仅占 ${pct(c[weakest])}，低于均衡线 ${pct(T.court.lo)}`,
+        `${weakest === 'upper' ? '上' : weakest === 'middle' ? '中' : '下'}停仅占 ${pct(c[weakest])}，${real ? `短于多数人的 ${pct(COURT_TYPICAL[weakest])}` : `低于均衡线 ${pct(T.court.lo)}`}`,
         WCFG[weakest].meaning, '柳庄相法',
       )
     }
@@ -219,11 +235,18 @@ export function applyFaceRules(input: RuleInput): RuleOutput {
     )
 
     const disp = bilateral(browPixels.left.tailDispersion, browPixels.right.tailDispersion)
+    const tidy = disp < T.browTailTidy
+    const loose = disp > T.browTailLoose
     push(
-      'face.brow.tail', '眉', disp < 0.12 ? '眉尾聚拢' : '眉尾疏散', disp < 0.12 ? 'high' : 'low',
+      'face.brow.tail', '眉', tidy ? '眉尾聚拢' : loose ? '眉尾疏散' : '眉尾平顺',
+      tidy ? 'high' : loose ? 'low' : 'balanced',
       round(disp), 'inferred', conf('density'),
       `眉尾区域灰度标准差 ${disp.toFixed(3)}（越低越聚拢）`,
-      disp < 0.12 ? '做事有始有终，责任心强' : '传统称眉尾散乱，主有始无终、心志易移，财帛亦难聚',
+      tidy
+        ? '做事有始有终，责任心强'
+        : loose
+          ? '传统称眉尾散乱，主有始无终、心志易移，财帛亦难聚'
+          : '眉尾收放平常，此处无特别可说',
       '神相全编',
     )
   } else {
@@ -330,7 +353,9 @@ export function applyFaceRules(input: RuleInput): RuleOutput {
     `鼻翼宽为 IOD 的 ${(n.alarWidth * 100).toFixed(0)}%`,
     awBand === 'high' || awBand === 'very_high'
       ? '财库充实，守成有力'
-      : '鼻翼薄削，传统主财库不固、进易出难，守成之力偏弱',
+      : awBand === 'balanced'
+        ? '财库平稳，有进有守'
+        : '鼻翼薄削，传统主财库不固、进易出难，守成之力偏弱',
     '神相全编',
     T.alarWidth,
   )
@@ -472,7 +497,7 @@ export function applyFaceRules(input: RuleInput): RuleOutput {
     // 有同脸基线就用倍数判 —— 绝对落差里混着光照方向，跨照片没有可比性
     const ridgeRatio = bilateral(eyeBags.left.ridgeRatio, eyeBags.right.ridgeRatio)
     const hasBaseline = ridgeRatio > 0
-    const full = hasBaseline ? ridgeRatio >= T.woCanRidgeRatio : ridge >= T.woCanFull
+    const full = ridge >= T.woCanFull && (!hasBaseline || ridgeRatio >= T.woCanRidgeRatio)
     const sunken = !full && hollow >= T.tearTroughHollow
     push(
       'face.palace.nannv', '十二宫',
@@ -501,23 +526,28 @@ export function applyFaceRules(input: RuleInput): RuleOutput {
     const depth = bilateral(nasolabial.left.depth, nasolabial.right.depth)
     const continuity = bilateral(nasolabial.left.continuity, nasolabial.right.continuity)
     const pastCorner = nasolabial.left.pastMouthCorner && nasolabial.right.pastMouthCorner
-    // 有同脸平颊基线就按倍数判，绝对深度退为兜底
     const ratio = bilateral(nasolabial.left.depthRatio, nasolabial.right.depthRatio)
     const hasBaseline = ratio > 0
-    const deepEnough = hasBaseline ? ratio >= T.nasolabialDeepRatio : depth >= T.nasolabialDeep
-    const faintEnough = hasBaseline ? ratio < T.nasolabialFaintRatio : depth < T.nasolabialFaint
-    // 只深不连多半是鼻侧阴影，两项都过线才认
-    const deep = deepEnough && continuity >= T.nasolabialContinuity
-    const faint = faintEnough || continuity < 0.3
-    const nBand = toBand(depth, T.nasolabial)
+    const smiling = Boolean(input.smiling)
+    // 沟要够深，也要连成一道；只深不连多半是鼻侧阴影
+    const deep =
+      depth >= (smiling ? T.nasolabialDeepSmiling : T.nasolabialDeep) &&
+      continuity >= T.nasolabialContinuity
+    const faint = depth < T.nasolabialFaint || continuity < 0.3
+    const nBand = deep ? (pastCorner ? 'very_high' : 'high') : faint ? 'low' : 'balanced'
 
-    push(
+    if (smiling && !deep) {
+      unavailable.push({
+        id: 'face.nasolabial', label: '法令纹', reason: 'low_confidence',
+        detail: '你在笑，笑的时候人人都有法令。表情放松再拍就能看',
+      })
+    } else push(
       'face.nasolabial', '纹痣',
       deep ? (pastCorner ? '法令过口' : '法令深长') : faint ? '法令浅淡' : '法令端正',
       nBand, round(depth), 'inferred', conf('shading'),
-      `鼻翼至口角沿线的局部暗度中位数 ${(depth * 100).toFixed(0)}%${
+      `沿法令走向，纹沟比两侧皮肤暗 ${(depth * 100).toFixed(0)}%${
         hasBaseline ? `，为同脸平颊纹理的 ${ratio.toFixed(1)} 倍` : '（本次未取到平颊基线，只能按绝对值判）'
-      }，${(continuity * 100).toFixed(0)}% 的采样点测到连续纹沟${pastCorner ? '，且延伸过口角水平线' : ''}`,
+      }，${(continuity * 100).toFixed(0)}% 的位置连成一道${pastCorner ? '，且延伸过口角水平线' : ''}`,
       deep
         ? pastCorner
           ? '法令深长而过口角，传统称螣蛇入口，主威令虽行而晚景多阻，食禄上须留一分余地'
@@ -526,7 +556,6 @@ export function applyFaceRules(input: RuleInput): RuleOutput {
           ? '法令浅淡，传统主威令未立、根基尚浅，做事易被人越过'
           : '法令端正，主分寸有度、职事平顺',
       '神相全编',
-      T.nasolabial,
     )
   } else {
     unavailable.push({
@@ -549,7 +578,7 @@ export function applyFaceRules(input: RuleInput): RuleOutput {
    * 那就等于测到了也不算。显痣（大而深）记 very_low，其余记 low。
    */
   if (moles && !moles.failed) {
-    const solid = moles.moles.filter((mo) => mo.contrast >= T.moleContrast)
+    const solid = moles.moles.filter((mo) => input.molesConfirmed || mo.contrast >= T.moleContrast)
     if (solid.length) {
       // 同一位置可能有多颗，合成一条：取最明显的那颗定档，颗数写进证据
       const byPosition = new Map<MolePosition, typeof solid>()
@@ -569,7 +598,9 @@ export function applyFaceRules(input: RuleInput): RuleOutput {
           prominent ? 'very_low' : 'low',
           round(strongest.contrast), 'inferred', conf('density'),
           `${position}检出${group.length > 1 ? `${group.length} 颗痣，最明显的一颗` : '痣'}` +
-            `直径约 IOD 的 ${(strongest.sizeRatio * 100).toFixed(1)}%，较周围肤色暗 ${(strongest.contrast * 100).toFixed(0)}%` +
+            (input.molesConfirmed
+              ? '，经你核对'
+              : `直径约 IOD 的 ${(strongest.sizeRatio * 100).toFixed(1)}%，较周围肤色暗 ${(strongest.contrast * 100).toFixed(0)}%`) +
             `${prominent ? '，属显痣' : ''}`,
           MOLE_MEANING[position],
           '麻衣神相',
@@ -579,7 +610,7 @@ export function applyFaceRules(input: RuleInput): RuleOutput {
       // 无痣是中和态：不承载偏离信号，因此也不进星级（见 core/scorecard.ts 的豁免说明）
       push(
         'face.mole.none', '纹痣', '面上无显痣', 'balanced', 0, 'inferred', conf('density'),
-        '面部皮肤区域未检出足够明显的深色斑点',
+        input.molesConfirmed ? '核对时没有标出痣' : '面部皮肤区域未检出足够明显的深色斑点',
         '面无显痣，传统视为气色不受遮挡，各宫论断以本形为准',
         '麻衣神相',
       )
@@ -604,7 +635,22 @@ export function applyFaceRules(input: RuleInput): RuleOutput {
     detail: '疤痕与痣的像素特征相近，本版本不作区分，故不单独判定',
   })
 
-  const { features, unavailable: lowConf } = partitionByConfidence(drafts)
+  /* 这张照片上看不准的项目：撤下判断，改说原因。同一条限制只说一次 */
+  const kept = drafts.filter((d) => !limitFor(limits, d.id))
+  for (const [id, l] of Object.entries(limits)) {
+    if (drafts.some((d) => d.id === id || d.id.startsWith(`${id}.`))) {
+      unavailable.push({ id, label: l.label, reason: 'low_confidence', detail: l.detail })
+    }
+  }
+
+  const split = partitionByConfidence(kept)
+  const { features } = split
+  // 看不准的项目只报名称，不把没站稳的判断（「山根偏平」）漏出去
+  const lowConf = split.unavailable.map((u) => ({
+    ...u,
+    label: neutralLabel(u.id) ?? u.label,
+    detail: '照片不够大或不够清楚，这一项看不准，就不说了',
+  }))
 
   /* ============ derived ============ */
   const palaceScores: [Palace, number][] = []
@@ -623,8 +669,6 @@ export function applyFaceRules(input: RuleInput): RuleOutput {
   }
   palaceScores.sort((a, b) => b[1] - a[1])
 
-  const dominant = (['upper', 'middle', 'lower'] as const).reduce((a, b) => (c[a] >= c[b] ? a : b))
-
   const derived: MianxiangDerived = {
     fiveElements: {
       primary: five.primary,
@@ -633,11 +677,11 @@ export function applyFaceRules(input: RuleInput): RuleOutput {
       secondaryScore: five.secondaryScore === null ? null : round(five.secondaryScore),
     },
     faceShape,
-    courtDominance: c.maxDiff <= T.courtBalanceTol ? 'balanced' : dominant,
+    courtDominance: balanced || limitFor(limits, 'face.threeCourts.x') ? 'balanced' : dominant,
     symmetryScore: m.symmetryScore,
     palaceHighlights: palaceScores.filter(([, v]) => v >= 0.75).slice(0, 3).map(([p]) => p),
     palaceCautions: palaceScores.filter(([, v]) => v < 0.5).slice(0, 2).map(([p]) => p),
-    hairlineSource: 'mesh_top',
+    hairlineSource: real ? 'segmentation' : 'mesh_top',
   }
 
   return { features, unavailable: [...unavailable, ...lowConf], derived }
@@ -725,6 +769,8 @@ const FACE_SHAPE_MEANING: Record<FaceShape, string> = {
   瓜子脸: '心思细腻，审美佳；然神弱骨轻，任事之力不足',
   由字脸: '根基扎实，后劲足；早年不得力，须晚成',
   国字脸: '格局方正，担当力强，可信赖；性亦刚，少回旋',
+  鹅蛋脸: '五官匀停易配，性情温和周全；然少锋芒，决断处易随人',
+  目字脸: '思虑深、耐得久；然性偏内敛，与人相处慢热',
   甲字脸: '思虑敏捷早慧，长于谋划；下停偏薄，晚运须早图',
 }
 
@@ -734,42 +780,64 @@ function classifyFiveElements(m: FaceMetrics): {
   secondary: FiveElement | null
   secondaryScore: number | null
 } {
-  const { fw, jc, fc, chinRadius } = m.contour
-  const F = T.fiveElements
-  const s = (v: boolean, w = 1) => (v ? w : 0)
-
-  // 各形软打分，归一化到 0–1
+  /*
+   * 每一形是一个方向，看这张脸往哪个方向偏得最多 —— 偏的是「比多数人」。
+   * 旧版用固定门槛打勾，水形的三个勾里有两个几乎人人都中，
+   * 于是 20 张不同的脸有 19 张判「水形」。
+   */
+  const z = contourZ(m)
   const scores: Record<FiveElement, number> = {
-    金: (s(fw >= F.wideFW) + s(jc >= F.squareJC) + s(chinRadius <= F.sharpCR)) / 3,
-    木: (s(fw <= F.narrowFW) * 1.5 + s(jc <= F.narrowJC)) / 2.5,
-    水: (s(fw >= 0.75) + s(chinRadius >= F.roundCR) + s(jc >= F.narrowJC && jc <= F.fullJC)) / 3,
-    火: (s(fc >= F.wideFC) * 1.5 + s(jc <= F.narrowJC) * 1.5) / 3,
-    土: (s(fw >= 0.8) + s(jc >= F.fullJC) + s(chinRadius > F.sharpCR && chinRadius < F.roundCR)) / 3,
+    // 金：方正 —— 颌宽、下巴方
+    金: (z.jc - z.cr) / 1.41,
+    // 木：瘦长 —— 脸窄，颌也不宽
+    木: (-1.5 * z.fw - 0.5 * z.jc) / 1.58,
+    // 水：圆润 —— 脸宽、下巴圆
+    水: (z.fw + z.cr) / 1.41,
+    // 火：上阔下尖 —— 额宽颌窄
+    火: (z.fc - z.jc) / 1.41,
+    // 土：敦厚 —— 脸宽、颌也宽
+    土: (z.fw + z.jc) / 1.41,
   }
 
   const ranked = (Object.entries(scores) as [FiveElement, number][]).sort((a, b) => b[1] - a[1])
   const [top, second] = ranked
+  /** 偏离 0–2 个标准差 → 0–1 */
+  const to01 = (v: number) => Math.min(1, Math.max(0, v / 2))
 
-  if (top[1] < F.minScore) {
-    return { primary: '兼形', primaryScore: top[1], secondary: top[0], secondaryScore: top[1] }
+  // 哪个方向都不突出：各形兼有
+  if (top[1] < 0.5) {
+    return { primary: '兼形', primaryScore: to01(top[1]), secondary: top[0], secondaryScore: to01(top[1]) }
   }
   return {
     primary: top[0],
-    primaryScore: top[1],
-    secondary: second[1] > 0.3 ? second[0] : null,
-    secondaryScore: second[1] > 0.3 ? second[1] : null,
+    primaryScore: to01(top[1]),
+    secondary: second[1] > 0.4 ? second[0] : null,
+    secondaryScore: second[1] > 0.4 ? to01(second[1]) : null,
   }
 }
 
-function classifyFaceShape(m: FaceMetrics): FaceShape {
+/** 轮廓四项比多数人偏多少个标准差 */
+function contourZ(m: FaceMetrics) {
   const { fw, jc, fc, chinRadius } = m.contour
-  const F = T.fiveElements
+  const N = CONTOUR_NORM
+  const z = (v: number, n: { mid: number; sd: number }) =>
+    Math.max(-2.5, Math.min(2.5, (v - n.mid) / n.sd))
+  return { fw: z(fw, N.fw), jc: z(jc, N.jc), fc: z(fc, N.fc), cr: z(chinRadius, N.cr) }
+}
 
-  if (fw >= F.wideFW && jc >= F.squareJC && chinRadius <= F.sharpCR) return '国字脸'
-  if (fw >= 0.75 && chinRadius >= F.roundCR) return '圆脸'
-  if (fc > jc + 0.12) return fw <= F.narrowFW ? '瓜子脸' : '甲字脸'
-  if (jc > fc + 0.06) return '由字脸'
-  return '瓜子脸'
+function classifyFaceShape(m: FaceMetrics): FaceShape {
+  const z = contourZ(m)
+  const scores: [FaceShape, number][] = [
+    ['国字脸', (z.fw * 0.5 + z.jc - z.cr) / 1.5],
+    ['圆脸', (z.fw + z.cr) / 1.41],
+    ['目字脸', (-1.5 * z.fw + 0.3 * z.jc) / 1.53],
+    ['瓜子脸', (-0.7 * z.fw - z.jc - 0.5 * z.cr) / 1.32],
+    ['甲字脸', (z.fc - z.jc) / 1.41],
+    ['由字脸', (z.jc - z.fc) / 1.41],
+  ]
+  const [shape, v] = scores.reduce((a, b) => (b[1] > a[1] ? b : a))
+  // 各项都贴近多数人，就是匀和的鹅蛋脸
+  return v < 0.6 ? '鹅蛋脸' : shape
 }
 
 function describeComplexion(cx: ComplexionResult): {

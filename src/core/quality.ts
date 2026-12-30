@@ -41,6 +41,8 @@ export const THRESH = {
 
 export interface QualityInput {
   img: ImageData
+  /** 主体在图中的范围（0–1）。给了就只看这一块的明暗 —— 深色背景不等于脸暗 */
+  subjectBox?: { x0: number; y0: number; x1: number; y1: number }
   /** 主体（脸/手/人）在图像中的像素宽 */
   subjectWidthPx: number
   /** 面部欧拉角，仅面相/骨相有 */
@@ -60,7 +62,7 @@ export interface QualityResult {
 }
 
 export function assessQuality(input: QualityInput): QualityResult {
-  const { img, subjectWidthPx, pose, blendshapes, occlusion = [] } = input
+  const { img, subjectBox, subjectWidthPx, pose, blendshapes, occlusion = [] } = input
   const issues: string[] = []
   let factor = 1
 
@@ -84,7 +86,7 @@ export function assessQuality(input: QualityInput): QualityResult {
   }
 
   /* ---- 光照 ---- */
-  const L = meanLuminanceLab(img)
+  const L = meanLuminanceLab(img, 8, subjectBox)
   const cast = detectColorCast(img)
   let lighting: Quality['lighting'] = 'ok'
   let complexionFactor = 1
@@ -128,7 +130,7 @@ export function assessQuality(input: QualityInput): QualityResult {
     const brow = Math.max(score('browDownLeft'), score('browDownRight'))
     if (smile > THRESH.smile) {
       factor *= 0.9
-      issues.push('在笑，口角与法令的判断会偏乐观，建议表情放松后重拍')
+      issues.push('在笑，有几项先不看，表情放松再拍会更完整')
     }
     if (brow > THRESH.browDown) {
       factor *= 0.92
