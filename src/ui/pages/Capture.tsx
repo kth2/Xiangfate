@@ -1,7 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 import { getTypeSpec, isAnalysisType, type ShotSpec } from '@/core/registry'
-import { captureVideoBurst, loadImageFile, renderAffineImageData, toImageData } from '@/core/image'
+import {
+  bitmapPreview,
+  captureVideoBurst,
+  loadImageFile,
+  MAX_EDGE,
+  renderAffineImageData,
+  toImageData,
+} from '@/core/image'
 import { checkPhoto, type PhotoCheck } from '@/core/photoCheck'
 import {
   cameraErrorMessage,
@@ -16,6 +23,8 @@ import {
   type Facing,
 } from '@/core/camera'
 import { formatMb, totalBytes } from '@/mediapipe/loader'
+import { findFace, flipUpsideDown } from '@/mediapipe/faceFinder'
+import { useLiveHint } from '../useLiveHint'
 import { detect, eulerFromMatrix, NoSubjectError, type DetectResult } from '@/mediapipe/detect'
 import { buildMianxiangEnvelope } from '@/modules/mianxiang/pipeline'
 import { buildTixiangEnvelope } from '@/modules/tixiang/pipeline'
@@ -108,6 +117,9 @@ function buildPalmView(shot: HandShot, a: PalmAnalysis) {
   return { view, frame, image: renderAffineImageData(shot.bitmap, view) }
 }
 
+/** 找脸时原图保留的长边。再大，旧 iPhone 的画布内存会不够 */
+const FACE_EDGE = 3200
+
 /** 自拍倒计时的可选秒数 */
 const TIMERS = [0, 3, 10] as const
 
@@ -145,6 +157,10 @@ export function Capture() {
   /** 换了流就 +1，effect 靠它重新接线；不用 facing 当依赖，免得和「同朝向重开」耦合 */
   const [streamKey, setStreamKey] = useState(0)
   const [check, setCheck] = useState<PhotoCheck | null>(null)
+  /** 找脸时自动做了什么（摆正、放大、挑人） */
+  const [notes, setNotes] = useState<string[]>([])
+  /** 必拍的一张认不出来时，允许跳过它 —— 不能让人卡死在这里 */
+  const [canSkip, setCanSkip] = useState(false)
   /** 体照得架好手机再退回去站好，没有倒计时一个人根本拍不了 */
   const [timer, setTimer] = useState<number>(spec?.type === 'tixiang' ? 10 : 0)
   const [countdown, setCountdown] = useState<number | null>(null)
@@ -161,6 +177,7 @@ export function Capture() {
   const fileRef = useRef<HTMLInputElement>(null)
 
   const currentShot: ShotSpec | undefined = spec?.shots[shotIndex]
+  const hint = useLiveHint(videoRef, cameraReady && currentShot?.kind === 'front')
 
   useEffect(() => {
     if (spec) {
@@ -321,52 +338,81 @@ export function Capture() {
     setProgress({ ratio: 0, phase: 'wasm' })
     setError(null)
 
+    const frames = [bitmap, ...extraBitmaps]
+    const onProgress = (p: { ratio: number | null; phase: string }) =>
+      setProgress({ ratio: p.ratio, phase: p.phase })
+
     try {
-      const res = await detect(shot.detector, bitmap, (p) =>
-        setProgress({ ratio: p.ratio, phase: p.phase }),
-      )
+      let res: DetectResult
+      let used = bitmap
+      let shown = previewUrl
+      let extraDetections: DetectResult[] = []
+      let cutOff = false
+
+      if (shot.detector === 'face') {
+        const found = await findFace(frames, onProgress)
+        res = found.result
+        used = found.bitmap
+        extraDetections = found.extras
+        cutOff = found.cutOff
+        setNotes(found.notes)
+        // 摆正、裁切、换代表帧之后，用户看到的必须是真正拿去测的那张
+        if (used !== bitmap) {
+          shown = await bitmapPreview(used)
+          URL.revokeObjectURL(previewUrl)
+          setPreview(shown)
+        }
+        for (const b of frames) if (b !== used) b.close()
+      } else {
+        res = await detect(shot.detector, bitmap, onProgress)
+        setNotes([])
+        // 连拍的其余帧：只取关键点，取完立刻释放位图
+        for (const b of extraBitmaps) {
+          try {
+            extraDetections.push(await detect(shot.detector, b))
+          } catch {
+            // 某一帧没检出就丢掉这帧，不影响主帧
+          } finally {
+            b.close()
+          }
+        }
+      }
+
       // 同一机位重拍时先释放旧的
       const prev = capturedRef.current.find((c) => c.kind === shot.kind)
-      if (prev) {
+      if (prev && prev.bitmap !== used) {
         prev.bitmap.close()
         URL.revokeObjectURL(prev.previewUrl)
-      }
-      // 连拍的其余帧：只取关键点，取完立刻释放位图
-      const extraDetections: DetectResult[] = []
-      for (const b of extraBitmaps) {
-        try {
-          extraDetections.push(await detect(shot.detector, b))
-        } catch {
-          // 某一帧没检出人脸就丢掉这帧，不影响主帧
-        } finally {
-          b.close()
-        }
       }
 
       capturedRef.current = [
         ...capturedRef.current.filter((c) => c.kind !== shot.kind),
-        { kind: shot.kind, detection: res, bitmap, previewUrl, extraDetections },
+        { kind: shot.kind, detection: res, bitmap: used, previewUrl: shown, extraDetections },
       ]
+      setCanSkip(false)
       setResult(res)
       setCheck(
         checkPhoto({
           kind: shot.kind,
-          img: toImageData(bitmap),
+          img: toImageData(used),
           landmarks: res.landmarks,
           pose: res.transformMatrix ? eulerFromMatrix(res.transformMatrix) : null,
           blendshapes: res.blendshapes,
+          cutOff,
         }),
       )
       setStage('result')
     } catch (e) {
-      bitmap.close()
-      for (const b of extraBitmaps) b.close()
+      for (const b of frames) b.close()
       URL.revokeObjectURL(previewUrl)
       setPreview(null)
       setStage('pick')
-      setError(
-        e instanceof NoSubjectError ? e.message : e instanceof Error ? e.message : '出了点问题，再试一次',
-      )
+      if (e instanceof NoSubjectError && shot.kind === 'profile') {
+        setCanSkip(true)
+        setError('侧脸没认出来。别转到全侧，转到还能看见另一边眉毛的角度就好；也可以先跳过这张')
+        return
+      }
+      setError(e instanceof Error ? e.message : '出了点问题，再试一次')
     } finally {
       setProgress(null)
     }
@@ -377,7 +423,8 @@ export function Capture() {
     e.target.value = ''
     if (!file) return
     try {
-      const img = await loadImageFile(file)
+      // 找脸要用更大的图：远处的脸在 1920 里可能只剩几十像素。找到后会裁好再往下传
+      const img = await loadImageFile(file, currentShot!.detector === 'face' ? FACE_EDGE : MAX_EDGE)
       await runDetection(img.bitmap, img.previewUrl)
     } catch (err) {
       setError(err instanceof Error ? err.message : '图片读不出来')
@@ -399,6 +446,14 @@ export function Capture() {
   }
 
   shutterRef.current = () => void onShutter()
+
+  /** 颠倒的照片模型自己分不出来，让用户点一下 */
+  async function onFlip() {
+    const cap = capturedRef.current.find((c) => c.kind === currentShot!.kind)
+    if (!cap) return
+    const turned = await flipUpsideDown(cap.bitmap)
+    await runDetection(turned, await bitmapPreview(turned))
+  }
 
   function toggleFocus(value: string) {
     const next = focus.includes(value) ? focus.filter((v) => v !== value) : [...focus, value]
@@ -704,6 +759,23 @@ export function Capture() {
           </div>
         )}
 
+        {(notes.length > 0 || currentShot!.detector === 'face') && (
+          <div className="mb-4 text-[14px] leading-relaxed text-muted">
+            {notes.map((n) => (
+              <p key={n}>{n}</p>
+            ))}
+            {currentShot!.detector === 'face' && (
+              <button
+                type="button"
+                onClick={() => void onFlip()}
+                className="min-h-11 text-muted underline underline-offset-4"
+              >
+                照片上下颠倒了？点这里转过来
+              </button>
+            )}
+          </div>
+        )}
+
         <details className="mb-5">
           <summary className="cursor-pointer py-1 text-[13px] text-subtle">
             识别细节（{result.landmarks.length} 个关键点）
@@ -776,7 +848,9 @@ export function Capture() {
               ? '正在下载模型'
               : progress?.phase === 'init'
                 ? '正在初始化'
-                : '正在识别关键点'
+                : progress?.phase === 'search'
+                  ? '正在放大找脸'
+                  : '正在识别关键点'
     const pct = progress?.ratio != null ? Math.round(progress.ratio * 100) : null
 
     return (
@@ -872,8 +946,12 @@ export function Capture() {
           {currentShot!.kind === 'front' && (
             <span
               aria-hidden
-              className="pointer-events-none absolute top-1/2 left-1/2 h-[78%] -translate-x-1/2 -translate-y-1/2 rounded-[50%] border-2 border-dashed border-white/70"
-              style={{ aspectRatio: '3 / 4' }}
+              className="pointer-events-none absolute top-1/2 left-1/2 h-[78%] -translate-x-1/2 -translate-y-1/2 rounded-[50%] border-2 transition-colors"
+              style={{
+                aspectRatio: '3 / 4',
+                borderStyle: hint?.ok ? 'solid' : 'dashed',
+                borderColor: hint?.ok ? '#7ecb8f' : 'rgb(255 255 255 / 0.7)',
+              }}
             />
           )}
           {countdown !== null && (
@@ -902,8 +980,10 @@ export function Capture() {
 
       {cameraOn && (
         <div className="mb-4">
-          <p className="mb-3 text-center text-[14px] leading-relaxed text-muted">
-            {currentShot!.kind === 'front' ? '把脸放进虚线里，额头和下巴都露出来' : currentShot!.tips[0]}
+          <p role="status" className="mb-3 text-center text-[16px] leading-relaxed">
+            {currentShot!.kind === 'front'
+              ? (hint?.text ?? '把脸放进虚线里，额头和下巴都露出来')
+              : currentShot!.tips[0]}
           </p>
           <div role="radiogroup" aria-label="倒计时" className="flex justify-center gap-2">
             {TIMERS.map((t) => (
@@ -967,7 +1047,7 @@ export function Capture() {
         </button>
         )}
 
-        {!currentShot!.required && (
+        {(!currentShot!.required || canSkip) && (
           <button
             type="button"
             onClick={() => void finish()}
