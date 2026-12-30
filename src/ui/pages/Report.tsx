@@ -19,9 +19,9 @@ import { ConfigurationList } from '../components/ConfigurationList'
 import { PalmChart } from '../components/PalmChart'
 import { FaceMap } from '../components/FaceMap'
 import { Judgements, YearLuck } from '../components/MasterReading'
-import { judge, opening } from '@/modules/mianxiang/master'
+import { HandMap } from '../components/HandMap'
 import { PhotosCard } from '../components/PhotosCard'
-import { combinePhotos } from '@/modules/mianxiang/combine'
+import { combinePhotos, hasReading, judgementsOf, openingOf } from '@/modules/reading'
 
 /**
  * local = 本地结果已经有了，AI 解读还没生成。
@@ -341,10 +341,10 @@ export function Report() {
     if (!envelope) return
     const title = [label.trim(), spec?.name].filter(Boolean).join(' · ')
     const extra =
-      envelope.analysisType === 'mianxiang'
+      hasReading(envelope)
         ? [
-            `直断\n${opening(envelope)}`,
-            ...judge(envelope).map((j) => `· ${j.topic}：${j.lines.map((l) => l.say).join('；')}`),
+            `直断\n${openingOf(envelope)}`,
+            ...judgementsOf(envelope).map((j) => `· ${j.topic}：${j.lines.map((l) => l.say).join('；')}`),
           ].join('\n')
         : undefined
     const text = buildShareText({ title, envelope, report, disclaimer: SHORT_DISCLAIMER, extra })
@@ -385,21 +385,39 @@ export function Report() {
 
   const busy = stage === 'streaming' || stage === 'regenerating'
   const canShare = typeof navigator.share === 'function'
-  const faceCards = (
+  const isFace = envelope.analysisType === 'mianxiang'
+  const readable = hasReading(envelope)
+  const palmChart = fresh && palmOverlays.length > 0 && (
+          <PalmChart
+            overlays={palmOverlays}
+            features={envelope.features}
+            unavailable={envelope.unavailable}
+            contrast={
+              envelope.analysisType === 'shouxiang'
+                ? (envelope.derived as ShouxiangDerived).handContrast
+                : null
+            }
+            accent={accent}
+          />
+  )
+  const readCards = (
     <>
       <Judgements envelope={envelope} />
-      <YearLuck
-        envelope={envelope}
-        birthYear={envelope.subject?.birthYear}
-        checks={checks}
-        onBirthYear={setBirthYear}
-        onCheck={(from, ok) => {
-          const next = { ...checks, [from]: ok }
-          setChecks(next)
-          void updateRecord(envelope.analysisId, { checks: next }).catch(() => {})
-        }}
-      />
-      <FaceMap envelope={envelope} />
+      {isFace && (
+        <YearLuck
+          envelope={envelope}
+          birthYear={envelope.subject?.birthYear}
+          checks={checks}
+          onBirthYear={setBirthYear}
+          onCheck={(from, ok) => {
+            const next = { ...checks, [from]: ok }
+            setChecks(next)
+            void updateRecord(envelope.analysisId, { checks: next }).catch(() => {})
+          }}
+        />
+      )}
+      {isFace ? <FaceMap envelope={envelope} /> : <HandMap envelope={envelope} />}
+      {!isFace && palmChart}
     </>
   )
 
@@ -417,10 +435,11 @@ export function Report() {
       <p className="mt-4 text-center text-[13px] text-subtle">{BANNER}</p>
 
       <div className="mt-4 flex flex-col gap-4">
-        <DigestCard digest={digest} tips={retakeTips(envelope)} photos={envelope.capture.photos} brief={envelope.analysisType === 'mianxiang'} />
+        <DigestCard digest={digest} tips={retakeTips(envelope)} photos={envelope.capture.photos} brief={readable} />
 
-        {envelope.analysisType === 'mianxiang' && photos.length > 0 && (
+        {readable && photos.length > 0 && (
           <PhotosCard
+            type={isFace ? 'mianxiang' : 'shouxiang'}
             recordId={envelope.analysisId}
             count={photos.length}
             onUndo={() => void dropLastPhoto()}
@@ -482,26 +501,12 @@ export function Report() {
           hidden={tab !== 'read'}
           className={tab === 'read' ? 'flex flex-col gap-4' : ''}
         >
-        {fresh && palmOverlays.length > 0 && (
-          <PalmChart
-            overlays={palmOverlays}
-            features={envelope.features}
-            unavailable={envelope.unavailable}
-            contrast={
-              envelope.analysisType === 'shouxiang'
-                ? (envelope.derived as ShouxiangDerived).handContrast
-                : null
-            }
-            accent={accent}
-          />
-        )}
-
         {/* ---- 没有 AI 解读时：本地结果照样能看，并说清楚下一步 ---- */}
         {stage === 'local' && (
           <>
-            {envelope.analysisType === 'mianxiang' ? (
+            {readable ? (
               // 相书原句都在「依据」里，这里只放看得懂的
-              faceCards
+              readCards
             ) : (
               <>
                 {envelope.configurations && <ConfigurationList data={envelope.configurations} />}
@@ -610,7 +615,7 @@ export function Report() {
         </section>
         )}
 
-        {stage !== 'local' && envelope.analysisType === 'mianxiang' && faceCards}
+        {stage !== 'local' && readable && readCards}
 
         <ScoreCardView
           scorecard={envelope.scorecard}

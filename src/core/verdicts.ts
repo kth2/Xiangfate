@@ -90,6 +90,18 @@ export const TABLE: Record<string, Entry> = {
   下颌宽大方正: { name: '地阁方厚', tone: 'gui', text: '下颌方厚，主意志坚定、能扛事，惟性刚少肯低头' },
 
   /* ---- 手相 ---- */
+  生命线长: { name: '生命线长', tone: 'gui', text: '生命线长，主底子厚、耐得住消耗（与寿命无关）' },
+  生命线短: { name: '生命线短', tone: 'ji', text: '生命线短，主精力易透支、后劲不足（与寿命无关）' },
+  智慧线平直: { name: '智慧线平直', tone: 'gui', text: '智慧线平直，主务实明断、不为虚言所动' },
+  智慧线长: { name: '智慧线长', tone: 'gui', text: '智慧线长，主思虑周全、钻研得深' },
+  感情线上扬: { name: '感情线上扬', tone: 'gui', text: '感情线上扬，主情热而外露、待人慷慨' },
+  感情线平直: { name: '感情线平直', tone: 'ji', text: '感情线平直，主情淡而理胜，不善温存' },
+  掌心开阔: { name: '明堂开阔', tone: 'gui', text: '两线相去宽，主气量大、不计小过' },
+  掌心逼仄: { name: '明堂逼仄', tone: 'ji', text: '两线相逼，主拘谨多虑、气量收束' },
+  断掌: { name: '断掌', tone: 'ji', text: '断掌，主性烈而执，成则大成、败则大败' },
+  命运线可见: { name: '命运线立', tone: 'gui', text: '命运线立，主有所守、能自立一业' },
+  小指长: { name: '小指过节', tone: 'gui', text: '小指过无名指第一节，主口才与营谋' },
+  小指短: { name: '小指短', tone: 'ji', text: '小指短，主讷于言、不善为己争' },
   生命线深长清晰: { name: '生命线深长', tone: 'gui', text: '生命线深长清晰，主体质与精力有底，做事耐得住消耗（与寿命无关）' },
   生命线浅短: { name: '生命线浅短', tone: 'ji', text: '生命线浅短，主精力易透支、节奏须收着走 —— 传统上这从来不是寿命之说' },
   生命线断续: { name: '生命线断续', tone: 'ji', text: '生命线断续，主生活节奏屡有更张，须防用力过度' },
@@ -127,7 +139,7 @@ export function collectVerdicts(features: FeatureItem[]): Verdict[] {
         text: f.meaning,
         featureId: f.id,
         confidence: f.confidence,
-        inferred: f.status !== 'measured',
+        inferred: f.status !== 'measured' && f.status !== 'self_reported',
       })
       continue
     }
@@ -140,7 +152,7 @@ export function collectVerdicts(features: FeatureItem[]): Verdict[] {
       text: entry.text,
       featureId: f.id,
       confidence: f.confidence,
-      inferred: f.status !== 'measured',
+      inferred: f.status !== 'measured' && f.status !== 'self_reported',
     })
   }
 

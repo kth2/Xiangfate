@@ -94,7 +94,7 @@ export interface TopicSection {
 export const TOPIC_POOL: readonly TopicSection[] = [
   {
     title: '气度与格局',
-    feeds: ['face.threeCourts', 'face.fiveEye', 'face.symmetry', 'face.fiveElements', 'face.shape', 'face.innerGap', 'bone.headShape', 'bone.thickness', 'body.somatotype', 'body.proportion', 'hand.type'],
+    feeds: ['face.threeCourts', 'face.fiveEye', 'face.symmetry', 'face.fiveElements', 'face.shape', 'face.innerGap', 'bone.headShape', 'bone.thickness', 'body.somatotype', 'body.proportion', 'hand.type', 'hand.line.gap'],
     focusWords: ['格局', '气度', '整体', '性格', '为人'],
     brief: '整体格局与气象：三停/五形/体型这类通盘的判断，先定这个人的基本气质，再谈别的',
   },
@@ -124,13 +124,13 @@ export const TOPIC_POOL: readonly TopicSection[] = [
   },
   {
     title: '行止与执守',
-    feeds: ['face.brow.tail', 'face.brow.density', 'face.eye.sclera', 'face.nasolabial', 'bone.mandible', 'bone.boneFlesh', 'hand.line.fate', 'hand.finger.thumb', 'body.posture.trunk'],
+    feeds: ['face.brow.tail', 'face.brow.density', 'face.eye.sclera', 'face.nasolabial', 'bone.mandible', 'bone.boneFlesh', 'hand.line.fate', 'hand.said', 'hand.finger.thumb', 'body.posture.trunk'],
     focusWords: ['执行', '毅力', '坚持', '决断', '行动', '拖延', '意志'],
     brief: '行止与执守：眉尾、下颌、骨肉、命运线所主的着力方式 —— 能不能扛、扛得久不久、认不认死理',
   },
   {
     title: '运势节奏',
-    feeds: ['face.threeCourts', 'face.palace', 'face.complexion', 'hand.line.fate', 'hand.line.sun', 'body.skin'],
+    feeds: ['face.threeCourts', 'face.palace', 'face.complexion', 'hand.line.fate', 'hand.said', 'hand.line.sun', 'body.skin'],
     focusWords: ['运势', '运气', '流年', '起落', '时运', '节奏'],
     brief: '运势的节奏：按该相术的传统维度谈早中晚的起落与用力时机。**只谈倾向与节奏，不谈具体事件与时间**',
   },

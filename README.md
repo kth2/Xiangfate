@@ -19,7 +19,7 @@
 | 类型 | 需要的照片 | 端侧模型 |
 |---|---|---|
 | 面相 | 正面人脸 | MediaPipe Face Landmarker（478 点） |
-| 手相 | 手掌正面（1–2 张） | MediaPipe Hand Landmarker（21 点）+ 自研掌纹 CV 管线 |
+| 手相 | 手掌正面（1–2 张） | MediaPipe Hand Landmarker（21 点）+ 三大主线追踪（本机） |
 | 骨相 | 正面 + 侧面人脸，可选体照 | Face + Pose（派生模块，无专用骨骼模型） |
 | 体相 | 全身或半身 | MediaPipe Pose Landmarker（33 点） |
 
@@ -73,7 +73,7 @@ categorical 在星级里不参与，等于测到了也不算。现在每个位�
 新增特征忘挂权重、权重键打错字、某维整维为空都会直接红。
 
 仍待真实样本的：`thresholds.ts` 里所有标 `CALIBRATE` 的带宽（收窄过一轮，但仍是工程判断，
-不是校准）；星级的证据先验 `EVIDENCE_PRIOR`；手相至今没有真实夹具。
+不是校准）；星级的证据先验 `EVIDENCE_PRIOR`；手相判线只来自 7 只公开的真手（21 张）。
 仍然偏薄且**不打算硬凑**的：体相的「才智思辨」只有一条特征 —— 一张体照本来就说不出
 一个人怎么思考，把体型接到才智上正是被现代研究否定的那套体质心理学，宁可薄。
 
@@ -125,7 +125,7 @@ categorical 在星级里不参与，等于测到了也不算。现在每个位�
 | 面相 | ✅ 真人脸验证 | 二维 25 项 + **三维 34 项**（规范帧 · 五岳 · 十二宫统计 · 3D 对称），检测 ≈ 3.5s |
 | 体相 | ✅ 已接通 | worldLandmarks 米制比例 + 可选自评问卷 |
 | 骨相 | ✅ 已接通 | 正面 + 侧面推估；枕骨/顶骨/耳后骨显式标为未观测 |
-| 手相 | ✅ 已接通 | 自研掌纹 CV 管线 + 手动校正兜底 |
+| 手相 | ✅ 已接通 | 三大主线追踪 + 拍完核对 + 几张合看 |
 
 实测：首屏 JS ≈ 100 KB gzip，应用壳预缓存 836 KiB，679 个测试全绿。
 
@@ -307,10 +307,8 @@ CDN 下载，之后由 Service Worker 缓存 90 天。
 React 19 · TypeScript · Vite · Tailwind CSS 4 · Zustand · React Router 7 ·
 `@mediapipe/tasks-vision@1.0.1` · Google Gemini / OpenRouter · vite-plugin-pwa · idb
 
-掌纹提取是自研的 CV 管线（CLAHE → Gabor 滤波器组 → 自适应阈值 → 形态学 →
-Zhang-Suen 细化 → 骨架追踪），跑在 Web Worker 里。
-不引 OpenCV.js：完整包约 8–9 MB，而我们只需要其中 5 个算子，手写约 400 行、
-打包后 < 15 KB。
+掌纹是本机追踪的：手掌先摆正到标准画布，再沿每条主线的大致走向取一条窄带，用动态规划找最暗的路，
+最后量它实际比两旁暗多少，不够就说没看清（`src/modules/shouxiang/trace.ts`）。用户在拍完当场核对、可拖动。
 
 ---
 

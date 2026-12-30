@@ -99,7 +99,7 @@ export function assessQuality(input: QualityInput): QualityResult {
     lighting = 'dim'
     factor *= 0.85
     complexionFactor = 0.4
-    issues.push('光线偏暗，气色与轮廓判断的可信度下降')
+    issues.push('光线偏暗，细节会看不准')
   } else if (L > THRESH.harshL) {
     lighting = 'harsh'
     factor *= 0.85

@@ -190,8 +190,7 @@ function OtherHandChart({
           <SaveImageButton onClick={save} />
         </div>
         <p className="text-[12px] leading-relaxed text-subtle">
-          这一只只描纹、不另出断语 —— 断语是从惯用手量出来的，搬过来就不是它了。
-          掌丘也不标：饱满度只算了惯用手一只。
+          断语看的是上面那只手。这一只用来对照：惯用手论后天，这一只论先天。
         </p>
       </div>
 
@@ -208,22 +207,19 @@ function OtherHandChart({
           </p>
         ) : notable.length === 0 ? (
           <p className="text-[13px] leading-relaxed text-muted">
-            两手可对照的 {contrast.items.length} 条主线差异都不显著 ——
-            传统读作先天与后天相去不远，本色与所为大致一路。
+            两手比了 {contrast.items.length} 样，没有明显差别。
+            传统读作本来什么样，活出来大致也是什么样。
           </p>
         ) : (
           <ul className="flex flex-col gap-2.5">
             {notable.map((i) => (
-              <li key={i.line} className="text-[13px] leading-relaxed">
-                <span className="font-title tracking-[0.08em]">{i.line}</span>
-                <span className="text-muted">
-                  　{describeDelta(i.dLengthRatio, '长')}
-                  {describeDelta(i.dDepth, '深')}
-                  {describeDelta(i.dContinuity, '连续')}
-                </span>
-                <span className="ml-1 text-[12px] text-subtle">
-                  （后天 − 先天：长 {fmt(i.dLengthRatio)}、深 {fmt(i.dDepth)}、连续 {fmt(i.dContinuity)}）
-                </span>
+              <li key={i.topic ?? i.line} className="text-[14px] leading-relaxed">
+                <span className="font-title tracking-[0.08em]">{i.topic ?? i.line}</span>
+                {i.innate && i.acquired && (
+                  <span className="text-muted">
+                    {'：'}本来是「{i.innate}」，活成了「{i.acquired}」
+                  </span>
+                )}
               </li>
             ))}
           </ul>
@@ -271,11 +267,3 @@ function SaveImageButton({ onClick }: { onClick: () => void }) {
     </button>
   )
 }
-
-/** 只把够显著的那一项说成话，避免把三个小数都念一遍 */
-function describeDelta(d: number, what: string): string {
-  if (Math.abs(d) < 0.1) return ''
-  return d > 0 ? `惯用手更${what}　` : `另一手更${what}　`
-}
-
-const fmt = (v: number): string => (v > 0 ? `+${v.toFixed(2)}` : v.toFixed(2))

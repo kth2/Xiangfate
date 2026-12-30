@@ -13,25 +13,12 @@
  * ⚠️ 纯函数。
  */
 
+import { judgeWith, labelsOf, type JudgeRule } from '@/core/judge'
 import type { AnalysisEnvelope, MianxiangDerived } from '@/core/types'
 
-export type Tone = 'gui' | 'ji' | 'plain'
-
 export const TOPICS = ['性情', '财运', '事业', '感情', '家人', '晚年'] as const
-export type Topic = (typeof TOPICS)[number]
-
-interface Rule {
-  topic: Topic
-  /** 这些 label 同时在，才算 */
-  when: string[]
-  tone: Tone
-  say: string
-  /** 看的是哪里，给人对照镜子 */
-  look: string
-}
-
 /** 同一件事按顺序试：合看的在前，单看的在后，平常的垫底 */
-const RULES: Rule[] = [
+const RULES: JudgeRule[] = [
   /* ---- 性情 ---- */
   { topic: '性情', when: ['三白眼'], tone: 'ji', say: '性子硬，认死理，人情看得淡，翻脸也快', look: '黑眼珠下露白' },
   { topic: '性情', when: ['印堂偏窄', '眼神含蓄'], tone: 'ji', say: '心事重，城府深，一件小事能在心里磨很久', look: '眉间窄、眼神收' },
@@ -89,8 +76,8 @@ const RULES: Rule[] = [
   { topic: '感情', when: ['桃花眼', '唇薄'], tone: 'ji', say: '招桃花却不肯交心，情来得快去得也快，姻缘多离合', look: '眼形、嘴唇' },
   { topic: '感情', when: ['唇厚', '眉毛疏朗'], tone: 'plain', say: '心里重情，面上冷，对方要处久了才知道', look: '嘴唇厚、眉毛淡' },
   { topic: '感情', when: ['唇厚', '眼神含蓄'], tone: 'plain', say: '用情深，却不肯说，常让人误会', look: '嘴唇厚、眼神收' },
-  { topic: '感情', when: ['三白眼'], tone: 'ji', say: '对枕边人也硬，冷起来伤人，姻缘易生离合', look: '黑眼珠下露白' },
-  { topic: '感情', when: ['桃花眼'], tone: 'ji', say: '桃花重，招人，自己也容易动心，婚前婚后都多波折', look: '眼形' },
+  { topic: '感情', when: ['三白眼'], tone: 'ji', say: '对亲近的人也硬，冷起来伤人，感情易生离合', look: '黑眼珠下露白' },
+  { topic: '感情', when: ['桃花眼'], tone: 'ji', say: '桃花重，招人，自己也容易动心，感情多波折', look: '眼形' },
   { topic: '感情', when: ['泪堂深陷'], tone: 'ji', say: '为情所累，付出多，得回来的少', look: '眼睛下面' },
   { topic: '感情', when: ['唇薄'], tone: 'ji', say: '情薄，嘴又利，吵起来专挑痛处说', look: '嘴唇' },
   { topic: '感情', when: ['卧蚕丰隆'], tone: 'gui', say: '异性缘好，不愁没人喜欢', look: '眼睛下面' },
@@ -126,36 +113,7 @@ const RULES: Rule[] = [
   { topic: '晚年', when: ['天庭饱满'], tone: 'plain', say: '好运在前半生，老来靠的是前头攒下的', look: '三停' },
 ]
 
-export interface Judgement {
-  topic: Topic
-  tone: Tone
-  /** 最多两句 */
-  lines: { say: string; look: string; tone: Tone }[]
-}
-
-const labelsOf = (env: AnalysisEnvelope) => new Set(env.features.map((f) => f.label))
-
-/** 断六事。某件事没有一处测得准，就不出现 */
-export function judge(env: AnalysisEnvelope): Judgement[] {
-  const have = labelsOf(env)
-  return TOPICS.flatMap((topic) => {
-    const used = new Set<string>()
-    const lines: Judgement['lines'] = []
-    for (const r of RULES) {
-      if (r.topic !== topic || !r.when.every((w) => have.has(w))) continue
-      // 已经合看过的部位不再单说一遍
-      if (r.when.some((w) => used.has(w))) continue
-      // 前面已经有实断了，就不拿平常话凑数
-      if (lines.length && (lines.length === 2 || r.tone === 'plain')) continue
-      r.when.forEach((w) => used.add(w))
-      lines.push({ say: r.say, look: r.look, tone: r.tone })
-    }
-    if (!lines.length) return []
-    const tones = new Set(lines.map((l) => l.tone))
-    const tone: Tone = tones.has('ji') ? 'ji' : tones.has('gui') ? 'gui' : 'plain'
-    return [{ topic, tone, lines }]
-  })
-}
+export const judge = (env: AnalysisEnvelope) => judgeWith(env, TOPICS, RULES)
 
 /* ============================================================
    定格局：坐下来先说的那一句

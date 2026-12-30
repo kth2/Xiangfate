@@ -262,11 +262,13 @@ export interface LineDetection {
  */
 export interface HandContrastItem {
   line: PalmLineName
-  /** 后天（惯用手）− 先天（非惯用手）。正值表示惯用手那条更长／更深／更连续 */
-  dLengthRatio: number
-  dDepth: number
-  dContinuity: number
-  /** 差异是否大到值得一说。判线见 shouxiang/thresholds.ts 的 handDiff */
+  /** 比的是什么，如「智慧线走势」。旧记录没有 */
+  topic?: string
+  /** 先天那只手读作什么 */
+  innate?: string
+  /** 后天那只手读作什么 */
+  acquired?: string
+  /** 差异是否大到值得一说 */
   notable: boolean
 }
 

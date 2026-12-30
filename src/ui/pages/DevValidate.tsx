@@ -25,20 +25,22 @@ import {
   type ExportBundle,
   type LandmarkSample,
 } from '@/dev/validate'
-import {
-  formatPalmReport,
-  PALM_EXPORT_VERSION,
-  type PalmBundle,
-  type PalmSample,
-} from '@/dev/palm-validate'
 import { analyzePalm } from '@/modules/shouxiang/pipeline'
-import { computeMounts } from '@/modules/shouxiang/mounts'
+import { computeHandMetrics, type HandMetrics } from '@/modules/shouxiang/metrics'
+import { palmTraits, type PalmTraits } from '@/modules/shouxiang/palmlines'
+import { acceptedLines } from '@/modules/shouxiang/review'
+
+/** 一张手掌照的度量。只有数字，不含图像 */
+interface PalmSample {
+  subjectId: string
+  label: string
+  side: 'left' | 'right'
+  metrics: HandMetrics
+  traits: PalmTraits
+  clarity: Record<string, number>
+}
 
 /** 文件名形如 `张三_01.jpg` / `张三-正面-2.jpg` 时，下划线或短横前的部分视作同一个人 */
-/* 手相定标：与人脸走两条独立的收集线，报告也各出一份 */
-const HAND_SIDE = (name: string): 'left' | 'right' =>
-  /left|左/i.test(name) ? 'left' : 'right'
-
 function subjectOf(fileName: string): string {
   const base = fileName.replace(/\.[^.]+$/, '')
   const m = base.split(/[_\-\s]/)[0]
@@ -94,7 +96,7 @@ export function DevValidate() {
   /**
    * 手掌那条线。
    *
-   * 跑的是与生产完全相同的路径（detect → analyzePalm → computeMounts），
+   * 跑的是与生产完全相同的路径（detect → analyzePalm），
    * 所以导出的数字就是线上会拿到的数字 —— 定标才有意义。
    * 同样一个像素都不导出。
    */
@@ -111,41 +113,16 @@ export function DevValidate() {
       try {
         const img = await loadImageFile(f)
         const res = await detect('hand', img.bitmap)
-        const side = HAND_SIDE(f.name)
-        const analysis = await analyzePalm({ detection: res, bitmap: img.bitmap, side })
-        const { mounts, palmMedianLuma } = computeMounts(analysis.normalized)
-
-        const lines: PalmSample['lines'] = {}
-        for (const [name, m] of analysis.lines) {
-          // 折线本身可反推掌形，不导出；只留度量
-          const { points: _drop, name: _n, ...rest } = m
-          lines[name] = rest
-        }
-
+        const { review } = await analyzePalm(res, img.bitmap)
         next.push({
           subjectId: subjectOf(f.name),
           label: f.name,
-          side,
-          handedness: res.handedness?.label ?? (side === 'left' ? 'Left' : 'Right'),
-          landmarks: res.landmarks.map((p) => ({ x: p.x, y: p.y, z: p.z ?? 0 })),
-          imgWidth: img.width,
-          imgHeight: img.height,
-          detectorScore: res.detectorScore,
-          lines,
-          mounts: Object.fromEntries(
-            Object.entries(mounts).map(([k, v]) => [
-              k,
-              {
-                sampleCount: v.sampleCount,
-                medianLuma: v.medianLuma,
-                fullness: v.fullness,
-                band: v.band,
-              },
-            ]),
-          ),
-          palmMedianLuma,
+          side: review.side,
+          metrics: computeHandMetrics(res.landmarks, img.width, img.height),
+          traits: palmTraits(acceptedLines(review)),
+          clarity: Object.fromEntries(Object.entries(review.lines).map(([k, l]) => [k, +l.clarity.toFixed(2)])),
         })
-        say(`✓ ${f.name} —— 归类出 ${Object.keys(lines).length} 条主线`)
+        say(`✓ ${f.name}`)
         img.bitmap.close()
         URL.revokeObjectURL(img.previewUrl)
       } catch (err) {
@@ -157,20 +134,10 @@ export function DevValidate() {
     setBusy(false)
   }
 
-  function palmBundle(): PalmBundle {
-    return {
-      version: PALM_EXPORT_VERSION,
-      exportedAt: new Date().toISOString(),
-      samples: palms,
-    }
-  }
-
   function runPalm() {
-    try {
-      setReport(formatPalmReport(palmBundle()))
-    } catch (err) {
-      say(`✗ 生成手相报告失败：${err instanceof Error ? err.message : String(err)}`)
-    }
+    const show = (o: object) =>
+      Object.entries(o).map(([k, v]) => `${k} ${typeof v === 'number' ? +v.toFixed(3) : v}`).join('  ')
+    setReport(palms.map((p) => `${p.label} ${p.side}\n  ${show(p.metrics)}\n  ${show(p.traits)}\n  ${show(p.clarity)}`).join('\n'))
   }
 
   function bundle(): ExportBundle {
@@ -276,8 +243,7 @@ export function DevValidate() {
         <div>
           <h2 className="font-title text-sm tracking-[0.2em]">手相定标</h2>
           <p className="mt-1 text-[12px] leading-relaxed text-muted">
-            收手掌照，导出三件目前只能靠猜的东西：归一化的病态程度、掌纹响应的分布、
-            掌丘取样圆压在什么上。文件名含 left / 左 者按左手处理。
+            收手掌照，导出手型比例、三条主线的走势与清晰度，用来重算 thresholds.ts。只有数字，不含图像。
           </p>
         </div>
 
@@ -314,7 +280,7 @@ export function DevValidate() {
           <button
             type="button"
             disabled={!palms.length}
-            onClick={() => download('palm-calibration.json', JSON.stringify(palmBundle()))}
+            onClick={() => download('palm-calibration.json', JSON.stringify({ exportedAt: new Date().toISOString(), samples: palms }))}
             className="btn-outline h-11 flex-1 text-[14px] disabled:opacity-40"
           >
             导出手掌数据

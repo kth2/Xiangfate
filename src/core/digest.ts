@@ -12,7 +12,6 @@ import type {
   AnalysisEnvelope,
   GuxiangDerived,
   MianxiangDerived,
-  ShouxiangDerived,
   TixiangDerived,
 } from './types'
 import { plainOf, plainOfLabel, type Plain } from './plain'
@@ -68,9 +67,13 @@ function headlineOf(env: AnalysisEnvelope): string {
         .join(' · ') || ((env.capture.photos ?? 1) > 1 ? '脸型还定不下来' : '面相')
     }
     case 'shouxiang': {
-      const d = env.derived as ShouxiangDerived
-      const seen = Object.values(d.lineDetection).filter((l) => l?.detected).length
-      return `${d.handType.primary} · 辨出 ${seen} 条掌线`
+      const has = (l: string) => env.features.some((f) => f.label === l)
+      const at = (id: string) => env.features.find((f) => f.id === id)?.label
+      return (
+        [at('hand.type'), has('断掌') ? '断掌' : at('hand.line.head'), has('断掌') ? '' : at('hand.line.heart')]
+          .filter(Boolean)
+          .join(' · ') || at('hand.line.life') || at('hand.line.gap') || '手相'
+      )
     }
     case 'guxiang': {
       const d = env.derived as GuxiangDerived
