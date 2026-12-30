@@ -99,6 +99,31 @@ export function installStaleChunkReload(): void {
   })
 }
 
+/** 手上有还没存的东西（拍好的照片、正在生成的解读）的页面，不能替人刷新 */
+export const isBusyPath = (path: string): boolean => /^\/(capture|report)(\/|$)/.test(path)
+
+/**
+ * 新版本接管之后，尽快换到新版。
+ *
+ * 新的 Service Worker 会立刻接管，但页面上跑的还是旧代码，而旧文件已被清掉 ——
+ * 不刷新的话，用户拍完照才发现要用的东西没了。
+ * 在首页这类没有东西可丢的地方立刻刷新；拍照、看报告时等他离开再刷。
+ */
+export function installUpdateReload(onNavigate: (cb: (path: string) => void) => void): void {
+  if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return
+  // 第一次安装也会触发 controllerchange，那时没有旧版可换
+  if (!navigator.serviceWorker.controller) return
+  let stale = false
+  const tryReload = (path: string) => {
+    if (stale && !isBusyPath(path) && shouldAutoReload(window.sessionStorage)) window.location.reload()
+  }
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    stale = true
+    tryReload(window.location.pathname)
+  })
+  onNavigate(tryReload)
+}
+
 /**
  * 路由级兜底界面。
  *
