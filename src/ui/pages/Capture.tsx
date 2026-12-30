@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Link, useNavigate, useParams } from 'react-router'
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
 import { getTypeSpec, isAnalysisType, type ShotSpec } from '@/core/registry'
 import {
   bitmapPreview,
@@ -31,6 +31,10 @@ import {
   proposeReview,
   type FaceReview as Review,
 } from '@/modules/mianxiang/pipeline'
+import { combinePhotos } from '@/modules/mianxiang/combine'
+import { isSamePhoto, MAX_PHOTOS } from '@/core/consensus'
+import { retakeTips } from '@/core/digest'
+import { getRecord, updateRecord } from '@/db/idb'
 import type { Mole } from '@/modules/mianxiang/marks'
 import { segmentHair } from '@/mediapipe/hair'
 import { FaceReview } from '../components/FaceReview'
@@ -127,6 +131,12 @@ function buildPalmView(shot: HandShot, a: PalmAnalysis) {
 /** 找脸时原图保留的长边。再大，旧 iPhone 的画布内存会不够 */
 const FACE_EDGE = 3200
 
+/** 合看要的是「换个条件还成立」，连按几下同一个姿势没有用 */
+const ADD_TIPS = [
+  '换个光线、地方，或另一天拍的',
+  '别连着拍同一个姿势，那样等于还是一张',
+]
+
 /** 自拍倒计时的可选秒数 */
 const TIMERS = [0, 3, 10] as const
 
@@ -139,6 +149,30 @@ export function Capture() {
   const { type } = useParams()
   const navigate = useNavigate()
   const spec = isAnalysisType(type ?? '') ? getTypeSpec(type!) : undefined
+  /** 给已有的面相记录再加一张照片 */
+  const [params] = useSearchParams()
+  const addTo = spec?.type === 'mianxiang' ? params.get('add') : null
+  const exit = addTo ? `/report/${addTo}` : '/'
+  /** 上一张因为什么没看成，这一张就提醒什么 */
+  const [wanted, setWanted] = useState<string[]>([])
+  useEffect(() => {
+    if (!addTo) return
+    let alive = true
+    void getRecord(addTo).then(
+      (rec) => {
+        if (!alive || !rec) return
+        setWanted(
+          retakeTips(rec.envelope)
+            .slice(0, 3)
+            .map((t) => `${t.action}，就能多看${t.labels.slice(0, 3).join('、')}${t.labels.length > 3 ? '等' : ''}`),
+        )
+      },
+      () => {},
+    )
+    return () => {
+      alive = false
+    }
+  }, [addTo])
 
   const start = useAnalysis((s) => s.start)
   const setEnvelope = useAnalysis((s) => s.setEnvelope)
@@ -508,6 +542,19 @@ export function Capture() {
             extraDetections: front.extraDetections,
             review: review?.value,
           })
+          if (addTo) {
+            const rec = await getRecord(addTo)
+            if (!rec) throw new Error('原来那份记录找不到了，可能已经删掉')
+            const before = rec.photos ?? [rec.envelope]
+            const added = env
+            if (before.some((p) => isSamePhoto(p, added))) {
+              throw new Error('这张之前已经加过了，点「重拍」换一张')
+            }
+            const photos = [...before, env].slice(-MAX_PHOTOS)
+            env = combinePhotos(photos)
+            // 原来的解读是照旧结论写的，一并作废
+            await updateRecord(addTo, { envelope: env, photos, report: '' })
+          }
           break
         }
 
@@ -633,7 +680,7 @@ export function Capture() {
 
       setEnvelope(env)
       releaseAll()
-      void navigate('/report')
+      void navigate(addTo ? exit : '/report', { replace: Boolean(addTo) })
     } catch (e) {
       setStage('result')
       setProgress(null)
@@ -905,14 +952,14 @@ export function Capture() {
     <div className="page flex flex-col px-6 pt-8 pb-10">
       <Header
         name={spec.name}
-        onBack={() => (cameraOn ? stopCamera() : navigate('/'))}
+        onBack={() => (cameraOn ? stopCamera() : navigate(exit))}
         step={spec.shots.length > 1 ? `${shotIndex + 1}/${spec.shots.length}` : undefined}
       />
       <div className="rule-gold my-6" />
 
       {!cameraOn && (
       <>
-      <h2 className="font-title mb-4 text-lg tracking-[0.1em]">{currentShot!.title}</h2>
+      <h2 className="font-title mb-4 text-lg tracking-[0.1em]">{addTo ? '再来一张同一个人的' : currentShot!.title}</h2>
 
       {/* 惯用手：只有手相要问，且在第一张之前问 —— 它决定哪只手论后天 */}
       {type === 'shouxiang' && shotIndex === 0 && (
@@ -926,7 +973,7 @@ export function Capture() {
       )}
 
       <ul className="mb-6 flex flex-col gap-2.5">
-        {currentShot!.tips.map((t) => (
+        {(addTo ? [...wanted, ...ADD_TIPS] : currentShot!.tips).map((t) => (
           <li key={t} className="flex gap-2.5 text-[14px] leading-relaxed text-muted">
             <span
               aria-hidden
@@ -938,7 +985,7 @@ export function Capture() {
         ))}
       </ul>
 
-      {shotIndex === 0 && (
+      {shotIndex === 0 && !addTo && (
         <fieldset className="mb-6">
           <legend className="text-[15px]">最想看什么？</legend>
           <p className="mt-1 mb-3 text-[13px] leading-relaxed text-subtle">{FOCUS_HINT}</p>

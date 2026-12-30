@@ -15,16 +15,22 @@ import type {
   ShouxiangDerived,
   TixiangDerived,
 } from './types'
+import { plainOf, plainOfLabel, type Plain } from './plain'
 import { collectVerdicts } from './verdicts'
 
 export interface DigestPoint {
   name: string
+  /** 相书口气的原句 */
   text: string
   inferred: boolean
+  /** 白话。没有对照的就退回 text */
+  plain: Plain | null
 }
 
 export interface Digest {
   headline: string
+  /** 标题里的脸型是什么意思。「由字脸」不是人人都懂 */
+  gloss?: string
   strengths: DigestPoint[]
   cautions: DigestPoint[]
   /** 这次测量整体靠不靠得住 */
@@ -50,10 +56,16 @@ function headlineOf(env: AnalysisEnvelope): string {
       return [
         seen('face.fiveElements') ? (el === '兼形' ? '五行兼形' : `${el}形`) : '',
         seen('face.shape') ? d.faceShape : '',
-        seen('face.threeCourts') ? COURT[d.courtDominance] : '',
+        seen('face.threeCourts') &&
+        // 合看时 balanced 也可能只是「没说到一块去」，得真有那一条才算
+        ((env.capture.photos ?? 1) === 1 ||
+          d.courtDominance !== 'balanced' ||
+          env.features.some((f) => f.id === 'face.threeCourts.balance'))
+          ? COURT[d.courtDominance]
+          : '',
       ]
         .filter(Boolean)
-        .join(' · ') || '面相'
+        .join(' · ') || ((env.capture.photos ?? 1) > 1 ? '脸型还定不下来' : '面相')
     }
     case 'shouxiang': {
       const d = env.derived as ShouxiangDerived
@@ -69,6 +81,12 @@ function headlineOf(env: AnalysisEnvelope): string {
       return `${d.somatotype.primary} · ${d.posture.label}`
     }
   }
+}
+
+function glossOf(env: AnalysisEnvelope): string | undefined {
+  if (env.analysisType !== 'mianxiang') return undefined
+  const shape = env.features.find((f) => f.id === 'face.shape')
+  return shape && plainOfLabel(shape.label)?.see.split('：')[1]
 }
 
 export interface RetakeTip {
@@ -106,10 +124,16 @@ export function buildDigest(env: AnalysisEnvelope): Digest {
         name: c.configuration,
         text: c.meaning,
         inferred: c.chain.some((l) => l.numeralRestricted),
+        plain: plainOf(c.configuration, c.meaning),
       })),
       ...verdicts
         .filter((v) => v.tone === tone && !covered.has(v.featureId))
-        .map((v) => ({ name: v.name, text: v.text, inferred: v.inferred })),
+        .map((v) => ({
+          name: v.name,
+          text: v.text,
+          inferred: v.inferred,
+          plain: plainOf(v.name, v.text),
+        })),
     ]
     // 六成人都有的象，有别的可说时就让位
     const rare = points.filter((p) => !COMMONPLACE.has(p.name))
@@ -118,6 +142,7 @@ export function buildDigest(env: AnalysisEnvelope): Digest {
 
   return {
     headline: headlineOf(env),
+    gloss: glossOf(env),
     strengths: pick('gui'),
     cautions: pick('ji'),
     reliability: reliabilityOf(env),
@@ -129,6 +154,9 @@ function reliabilityOf(env: AnalysisEnvelope): Digest['reliability'] {
   const avg = used.length ? used.reduce((s, f) => s + f.confidence, 0) / used.length : 0
   const score = Math.min(avg, env.capture.quality.score)
   // 照片有明说的问题（在笑、偏色……）时，不能同时又告诉用户「测得较稳」
+  // 几张合看之后，「稳不稳」看的是一致，不再是哪一张清不清楚
+  const photos = env.capture.photos ?? 1
+  if (photos > 1) return { level: 'high', label: `${photos} 张照片合看，只留说法一致的` }
   if (score >= 0.7 && !env.capture.quality.issues.length) return { level: 'high', label: '照片清楚，测得较稳' }
   if (score >= 0.5) return { level: 'medium', label: '大致可信，个别项仅供参考' }
   return { level: 'low', label: '照片条件一般，建议重拍再看' }
@@ -140,9 +168,12 @@ export function buildShareText(input: {
   envelope: AnalysisEnvelope
   report: string
   disclaimer: string
+  /** 放在要点之后的整段文字，如面相的直断 */
+  extra?: string
 }): string {
   const d = buildDigest(input.envelope)
-  const line = (p: DigestPoint) => `· ${p.name}：${p.text}`
+  const line = (p: DigestPoint) => 
+    p.plain ? `· ${p.plain.see}。相书说：${p.plain.say}` : `· ${p.name}：${p.text}`
   const plain = input.report
     .replace(/^#{1,6}\s+(.*)$/gm, '【$1】')
     .replace(/\*\*/g, '')
@@ -152,6 +183,7 @@ export function buildShareText(input: {
     `${input.title}｜${d.headline}`,
     d.strengths.length ? `长处\n${d.strengths.map(line).join('\n')}` : '',
     d.cautions.length ? `留意\n${d.cautions.map(line).join('\n')}` : '',
+    input.extra ?? '',
     plain,
     `—— 相由\n${input.disclaimer}`,
   ]

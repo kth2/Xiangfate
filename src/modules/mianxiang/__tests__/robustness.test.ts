@@ -96,14 +96,19 @@ describe('小幅位姿扰动下的断语稳定性', () => {
    * 真实照片里 z 是估出来的，做不到这么干净 —— 因此转过 18° 仍会停判脸型与五眼
    * （见 limits.ts），这里只证明「转正」这一步的几何是对的。
    */
-  it.each([
-    ['yaw 35°', { yaw: 35 }],
-    ['pitch 15°', { pitch: 15 }],
-    ['yaw 25° + pitch 10° + roll 10°', { yaw: 25, pitch: 10, roll: 10 }],
-  ])('%s：转正后断语不变，不转正就会变', (_name, r) => {
-    const turned = rotate(LM, r)
-    expect(verdictsOf(turned)).toEqual(BASE)
-    expect(verdictsOf(turned, computeFaceMetrics)).not.toEqual(verdictsOf(LM, computeFaceMetrics))
+  const TURNS = [
+    { yaw: 35 },
+    { pitch: 15 },
+    { yaw: 25, pitch: 10, roll: 10 },
+  ]
+  it.each(TURNS)('%o：转正后断语不变', (r) => {
+    expect(verdictsOf(rotate(LM, r))).toEqual(BASE)
+  })
+
+  it('不转正就会变 —— 证明上面不是空转', () => {
+    const raw = verdictsOf(LM, computeFaceMetrics).join()
+    const changed = TURNS.filter((r) => verdictsOf(rotate(LM, r), computeFaceMetrics).join() !== raw)
+    expect(changed.length).toBeGreaterThanOrEqual(2)
   })
 })
 

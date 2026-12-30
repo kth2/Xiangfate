@@ -124,6 +124,8 @@ export interface Subject {
   /** 仅用于称谓，不得用于差异化断言 */
   gender?: 'male' | 'female' | 'unspecified'
   isSelf?: boolean
+  /** 出生年份，用户自愿填，只用来对流年部位。界面不提供未满 18 岁的年份 */
+  birthYear?: number
   focusTopics?: string[]
   /**
    * 惯用手。手相专用，且**必须由用户回答**，不能从拍摄顺序猜。
@@ -192,7 +194,8 @@ export interface AnalysisEnvelope {
   capturedAt: string
   locale: string
   subject?: Subject
-  capture: { shots: ShotKind[]; quality: Quality }
+  /** photos：几张合看。没有就是一张 */
+  capture: { shots: ShotKind[]; quality: Quality; photos?: number }
   features: FeatureItem[]
   derived: DerivedByType[AnalysisType]
   raw?: Raw

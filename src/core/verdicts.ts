@@ -43,7 +43,8 @@ interface Entry {
   text: string
 }
 
-const TABLE: Record<string, Entry> = {
+/** 导出给白话对照的覆盖测试用 */
+export const TABLE: Record<string, Entry> = {
   /* ---- 面相 · 贵格 ---- */
   三停平均: { name: '三停平均', tone: 'gui', text: '三停匀停，主一生节奏平稳，早中晚无大起落' },
   天庭饱满: { name: '天庭饱满', tone: 'gui', text: '天庭饱满，主早年得荫、思路开阔，宜文宜谋' },

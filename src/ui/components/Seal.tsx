@@ -15,7 +15,7 @@ export function Seal({
   return (
     <span
       aria-hidden
-      className={`inline-flex items-center justify-center ${className}`}
+      className={`inline-flex shrink-0 items-center justify-center ${className}`}
       style={{
         width: size,
         height: size,
